@@ -15,19 +15,39 @@ Earning rings awards **Shards**, which unlock new cloaks and lantern glow colour
 
 ---
 
+## Design — "The Frame Is The Interface"
+
+*Out of Frame* treats the screen edge itself as a doorway rather than hiding the game behind a stack of static buttons:
+
+- **Homepage Edge Doors**:
+  - **Left Edge (Canopy Blue)** → **Play**: Walking Ila off the left edge triggers a brief gravity-flip title demo before Room 1 begins.
+  - **Right Edge (Still Violet)** → **Rooms**: Briefly mirrors the title scene before opening the winding **Forest Trail** map.
+  - **Top Edge (Mist Coral)** → **How it works**: Opens the one-screen animated guide for all four rules and the Domino Protocol.
+  - **Bottom Edge (Moonroot Mint)** → **Settings**: Opens audio, accessibility, quality, and touch layout controls.
+  - A glowing **Continue** lantern and Ring/Chain-badge lantern marks sit right inside the clearing.
+- **Accessibility**:
+  - Full **keyboard** (`Tab` / `Arrow` / `Enter` / `Esc`), **mouse**, **touch** (`>= 56–72 px` targets with `safe-area-inset` support), and **gamepad** navigation with visible dashed focus rings.
+  - **Reduced Motion**: Automatically respects `prefers-reduced-motion: reduce` and includes a manual toggle (disables camera shake, edge ripples, and title/ambient motion).
+  - Never relies on colour alone: every rule pairs a distinct icon, name, and edge glow.
+- **Adaptive Quality**:
+  - Monitors frame times over 2-second windows (`Auto` mode, or manual `High` / `Low` in Settings). If average frame time exceeds `20 ms`, particles automatically scale down to `40%`, volumetric rays disable, and edge mist simplifies to preserve 60 fps on mid-range phones.
+
+---
+
 ## How to Play
 
 ### Controls
 
-| Action | Desktop (Keyboard) | Phone (Touch) |
-| --- | --- | --- |
-| Move Left / Right | `A` / `D` or `←` / `→` | Bottom-left `◀` / `▶` buttons |
-| Jump (hold for higher) | `Space`, `W`, or `↑` | Bottom-right `▲` button |
-| Restart Room | `R` | Pause menu → Restart Room |
-| Pause / Back | `Esc` | Top-right `❚❚` button |
-| Mute / Unmute | `M` | Settings → Sound Mute |
-| Fullscreen | `F` | Menu → Fullscreen |
-| Debug Overlay | `Shift+D`, `F3`, or `` ` `` | — |
+| Action | Desktop (Keyboard) | Phone (Touch) | Gamepad |
+| --- | --- | --- | --- |
+| Move Left / Right | `A` / `D` or `←` / `→` | Bottom-left `◀` / `▶` buttons | Left Stick / D-Pad `◀` / `▶` |
+| Jump (hold for higher) | `Space`, `W`, or `↑` | Bottom-right `▲` button | `A` / `B` / D-Pad `▲` |
+| Restart Room | `R` | Pause menu → Restart Room | `Y` / Back |
+| Pause / Back | `Esc` | Top-right `❚❚` button | `Start` |
+| Chain Log | `C` | Top-right `⚡` button | — |
+| Mute / Unmute | `M` | Settings → Mute All | — |
+| Fullscreen | `F` | Settings / browser | — |
+| Debug Overlay | `Shift+D`, `F3`, or `` ` `` | — | — |
 
 On phones, the game plays in **landscape mode**; rotating to portrait pauses the game and displays a rotate prompt. Touch buttons appear automatically when touch input is detected and can be resized, re-positioned (left-handed mode), or faded in **Settings**.
 
@@ -102,7 +122,7 @@ Player / AI Action ──▶ Event Bus (EDGE_CROSS, BUTTON_PRESS, SHARD_LIT, ...
 
 - **HTML5 Canvas 2D** at a fixed `960×540` (16:9) logical resolution with letterboxing and `devicePixelRatio` capped at `2`.
 - **Vanilla JavaScript (ES Modules)** with a `1/120 s` fixed-timestep physics loop and zero-allocation particle pool.
-- **Web Audio API** for procedural sound effects and an ambient forest pad (no audio files).
+- **Web Audio API** for procedural sound effects, combined with a free background music track from Pixabay.
 - **Vite** (`base: './'`) for static bundling compatible with GitHub Pages, Netlify, and Vercel.
 - **Node.js Built-in Test Runner** (`node --test`) for unit tests, level validation, and a 0-1 BFS level solver.
 
@@ -142,7 +162,7 @@ npm run preview
 
 - **Code**: AI assistance was used for code.
 - **Images**: All images in `public/assets` were generated with ChatGPT image generation.
-- **Audio**: All sound effects and ambient music are synthesized in the browser using the Web Audio API (no external audio files).
+- **Audio**: All sound effects are synthesized in the browser using the Web Audio API; a free background music track (`public/assets/audio/bgm.mp3`) is used from Pixabay.
 - **Libraries & Licences**:
   - **Vite** (MIT License) — development server and static bundler.
   - **Fredoka** (SIL Open Font License, optional Google Font with system-font fallback).
