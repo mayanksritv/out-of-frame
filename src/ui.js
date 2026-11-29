@@ -2,7 +2,10 @@ import { drawAsset } from './assets.js';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from './physics.js';
 import { RULES } from './realities.js';
 import {
+  getChainBadgeCount,
   getLanternColorHex,
+  getRingsCount,
+  isRoomUnlocked,
   LANTERN_COLORS,
   OUTFITS,
   persistSaveData
@@ -170,6 +173,14 @@ export class UIManager {
     ctx.textAlign = 'center';
     ctx.fillText('Select a Room', LOGICAL_WIDTH * 0.5, 42);
 
+    // Chain badges & ring total at top-right
+    const totalChains = getChainBadgeCount(game.save);
+    const rings1to9 = getRingsCount(game.save, 1, 9);
+    ctx.fillStyle = '#ffd97d';
+    ctx.font = '600 15px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`⚡ Chains: ${totalChains}/12  •  Rings 1–9: ${rings1to9}/12+`, LOGICAL_WIDTH - 24, 40);
+
     // Back button
     this.drawArchButton(ctx, 24, 18, 110, 42, '← Back');
     this.addButton(24, 18, 110, 42, () => {
@@ -193,8 +204,10 @@ export class UIManager {
       const x = startX + col * (cardW + gapX);
       const y = startY + row * (cardH + gapY);
 
-      const unlocked = lv.id <= (game.save.unlockedLevel || 1);
+      const unlocked = isRoomUnlocked(game.save, lv.id);
       const rings = game.save.rings[lv.id] || 0;
+      const hasChain = Boolean(game.save.chainCompleted?.[lv.id]);
+      const needsRings = lv.id >= 10 && lv.id <= (game.save.unlockedLevel || 1) && rings1to9 < 12;
       const badge = !unlocked
         ? 'ui/badge-locked'
         : rings > 0
@@ -219,11 +232,18 @@ export class UIManager {
       ctx.textAlign = 'left';
       ctx.fillText(`${lv.id}. ${lv.name}`, x + 66, y + 32);
 
-      ctx.fillStyle = '#a9c7b5';
+      ctx.fillStyle = needsRings ? '#ffd166' : '#a9c7b5';
       ctx.font = '500 13px Fredoka, system-ui, sans-serif';
       const best = game.save.bestCrossings[lv.id];
       const bestText = best !== undefined ? `Best: ${best} (Par ${lv.par})` : `Par: ${lv.par}`;
-      ctx.fillText(unlocked ? bestText : 'Locked', x + 66, y + 54);
+      const lockText = needsRings ? `Need 12 rings (${rings1to9}/12)` : 'Locked';
+      ctx.fillText(unlocked ? bestText : lockText, x + 66, y + 54);
+
+      if (hasChain) {
+        ctx.fillStyle = '#ffd97d';
+        ctx.font = '700 14px Fredoka, system-ui, sans-serif';
+        ctx.fillText('⚡', x + cardW - 24, y + 92);
+      }
 
       // 3 rings
       for (let r = 0; r < 3; r++) {
@@ -538,7 +558,7 @@ export class UIManager {
       '',
       'Libraries & Tools:',
       '• Vite (MIT License) — build tooling and dev server.',
-      '• HTML5 Canvas 2D & Vanilla ES Modules.'
+      '• Fredoka (SIL Open Font License, optional font) & Canvas 2D.'
     ];
 
     ctx.textAlign = 'left';

@@ -27,12 +27,13 @@ export function createDefaultSave() {
     rings: {},
     shards: 0,
     rewardedRooms: {},
+    chainCompleted: {},
     unlockedOutfits: ['ila'],
     selectedOutfit: 'ila',
     unlockedLanterns: ['gold'],
     selectedLantern: 'gold',
     settings: {
-      masterVolume: 0.7,
+      masterVolume: 0.9,
       mute: false,
       reducedMotion: false,
       touchSize: 1,
@@ -85,11 +86,40 @@ export function persistSaveData(data) {
   }
 }
 
+export function getRingsCount(save, fromId = 1, toId = 12) {
+  let total = 0;
+  for (let id = fromId; id <= toId; id++) {
+    total += save.rings[id] || 0;
+  }
+  return total;
+}
+
+export function getChainBadgeCount(save) {
+  let count = 0;
+  for (let id = 1; id <= 12; id++) {
+    if (save.chainCompleted && save.chainCompleted[id]) count += 1;
+  }
+  return count;
+}
+
+export function isRoomUnlocked(save, levelId) {
+  if (levelId > (save.unlockedLevel || 1)) return false;
+  if (levelId >= 10 && getRingsCount(save, 1, 9) < 12) return false;
+  return true;
+}
+
 /**
  * Record a level completion, updating unlockedLevel, bestCrossings, bestTime,
- * rings, and shards earned.
+ * rings, chain badge, and shards earned.
  */
-export function recordLevelCompletion(save, levelId, crossings, par, timeSec) {
+export function recordLevelCompletion(
+  save,
+  levelId,
+  crossings,
+  par,
+  timeSec,
+  mainChainCompleted = false
+) {
   const earnedRings = computeRings(crossings, par);
   const prevRings = save.rings[levelId] || 0;
   const newRings = Math.max(prevRings, earnedRings);
@@ -118,8 +148,19 @@ export function recordLevelCompletion(save, levelId, crossings, par, timeSec) {
     save.rewardedRooms[levelId] = newRings;
   }
 
+  let chainBonus = false;
+  if (mainChainCompleted) {
+    if (!save.chainCompleted) save.chainCompleted = {};
+    if (!save.chainCompleted[levelId]) {
+      save.chainCompleted[levelId] = true;
+      save.shards += 1;
+      shardsGained += 1;
+      chainBonus = true;
+    }
+  }
+
   persistSaveData(save);
-  return { earnedRings, shardsGained };
+  return { earnedRings, shardsGained, chainBonus };
 }
 
 export function getLanternColorHex(save) {

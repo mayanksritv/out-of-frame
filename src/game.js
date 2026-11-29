@@ -870,7 +870,8 @@ export class Game {
         this.room.id,
         this.crossings,
         this.room.par,
-        this.roomTime
+        this.roomTime,
+        this.room.mainChainCompleted
       );
       this.lastCompletion = {
         ...result,

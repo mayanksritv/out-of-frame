@@ -44,6 +44,60 @@ Each open screen edge toggles a modular rule when Ila's hitbox crosses fully pas
 
 ---
 
+## Special mechanism: The Domino Protocol (Path A)
+
+A dynamic chain-reaction system where one player action triggers at least three connected consequences across `PHYSICS`, `HAZARDS`, `STRUCTURE`, and `PROGRESSION`.
+
+```
+Player / AI Action ──▶ Event Bus (EDGE_CROSS, BUTTON_PRESS, SHARD_LIT, ...)
+                              │
+                              ▼ (evaluate `when` + world-time `after` delay)
+                       Travelling Pulse ──▶ Target Action (gate / bridge / laser / arch)
+                              │                     │
+                              └──── emits next ◀────┘ (depth ≤ 12, no repeat links)
+```
+
+### Events & Actions
+- **Events**: `EDGE_CROSS`, `RULE_ON`, `RULE_OFF`, `BUTTON_PRESS`, `RING_COLLECTED`, `SHARD_LIT`, `GATE_OPEN`, `GATE_CLOSE`, `LASER_OFF`, `LASER_ON`, `DRONE_ALERT`, `DRONE_SLEEP`, `BRIDGE_GROWN`, `BRIDGE_WITHERED`, `ARCH_UNLOCKED`, `PILLAR_LIT`, `RING_PATH_REVEALED`.
+- **Actions**: `openGate`, `closeGate`, `laserOff`, `laserOn`, `droneAlert`, `droneSleep`, `droneFlip`, `growBridge` (floor or ceiling), `lightShard`, `unlockArch`, `lightPillar`, `revealRings`.
+
+### How State Changes a Chain
+- **Mist Hollow (Slow Time)**: All `after` delays run on world time (`0.4×`), stretching chain delays by **2.5×** (shown in the Chain Log).
+- **Still Water (Mirror)**: Chain endpoints and `when: { ruleActive: "mirror" }` branches propagate in the mirrored layout.
+- **Upside-Down Canopy (Flipped Gravity)**: Bridges with `ceilingTiles` grow on the ceiling side, and `when: { ruleActive: "gravity" }` selects ceiling branches.
+
+### Worked Example — Room 3 (First Flip)
+1. Walk off the left edge → `EDGE_CROSS:left` (`[PHYSICS]` gravity flips).
+2. After `0.25 s` → `[STRUCTURE]` ceiling shard `c1` ignites (`SHARD_LIT:c1`).
+3. After `0.35 s` → `[HAZARDS]` ceiling laser turns off for `6 s` (`LASER_OFF:0`).
+4. After `0.35 s` → `[PROGRESSION]` exit arch unlocks (`ARCH_UNLOCKED`).
+
+### Room Chains
+
+| Room | Trigger | Chain Summary |
+| --- | --- | --- |
+| 1. First Steps | — | Tutorial room (wider thorn pit, 3 rings) |
+| 2. Gate and Drone | `BUTTON_PRESS:0` | Gate opens → 8 s vine bridge grows → beetle wakes & speeds up → shard lights |
+| 3. First Flip | `EDGE_CROSS:left` | Gravity flips → ceiling shard lights → laser off 6 s → arch unlocks |
+| 4. Ceiling Run | `EDGE_CROSS:left` | Ceiling shards wave-light → gate opens → beetle alerted; 2nd cross unlocks arch |
+| 5. Mirror Image | `EDGE_CROSS:right` | Room mirrors → water gate opens → vine platform grows → beetle flips → arch unlocks |
+| 6. Mirror Maze | `EDGE_CROSS:left` / `right` | Left: shard → laser off; Right: mirror → bridge grows → arch unlocks |
+| 7. Slow Start | `EDGE_CROSS:top` | Slow time → laser shifts to safe window → wall shard lights → gate opens → arch unlocks |
+| 8. Slow Climb | Beetle touches shard | Systemic `SHARD_LIT` → laser off 6 s → 8 s bridge grows → arch unlocks |
+| 9. Phase Through | `EDGE_CROSS:bottom` | Moonroot → ring path reveals → lantern shard lights → arch unlocks |
+| 10. Ghost Bridge | `EDGE_CROSS:bottom` | 5 s ghost bridge forms → ceiling gate opens → laser off 8 s → arch unlocks |
+| 11. Double Trouble | `EDGE_CROSS:left` (with Moonroot) | Ceiling resonance opens gate → laser off 10 s → arch charges & unlocks |
+| 12. Out of Frame | `RULE_ON` × 3 within 10 s | 3 pillars lit → gate opens → laser off → bridge grows → beetle sleeps → arch unlocks |
+
+### Where the Code Lives
+- [`src/chain.js`](src/chain.js): Event bus, `ChainEngine`, `when` evaluator, world-time delay scheduler, loop/depth guards.
+- [`src/game.js`](src/game.js): Action execution, systemic AI/physics event emission, locked arch enforcement.
+- [`src/render.js`](src/render.js): Vine link-lines, travelling light pulses, `Chain × N` banner, Chain Log panel (`C` / `⚡`).
+- [`src/audio.js`](src/audio.js): `playChainStep` rising semitone synthesis.
+- [`src/solver.js`](src/solver.js): 0-1 BFS solver with chain, bridge, pillar, and locked-arch simulation.
+
+---
+
 ## Technologies
 
 - **HTML5 Canvas 2D** at a fixed `960×540` (16:9) logical resolution with letterboxing and `devicePixelRatio` capped at `2`.
