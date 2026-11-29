@@ -34,22 +34,38 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     outfit = 'ila',
     lanternColor = '#ffd97d',
     deathsInRoom = 0,
+    scenery = null,
+    particles = null,
+    reducedMotion = false,
+    shake = 0,
     debug = false
   } = options;
 
   const gravityScale = queryGravityScale(activeRules);
   const isMirrored = queryMapColumn(activeRules, 0, GRID_COLS) !== 0;
 
-  // Background layers (flipped horizontally when mirrored)
+  // Optional death camera shake (off with reducedMotion)
   ctx.save();
-  if (isMirrored) {
-    ctx.translate(LOGICAL_WIDTH, 0);
-    ctx.scale(-1, 1);
+  if (shake > 0 && !reducedMotion) {
+    const sx = (Math.random() - 0.5) * shake * 10;
+    const sy = (Math.random() - 0.5) * shake * 10;
+    ctx.translate(sx, sy);
   }
-  drawAsset(ctx, 'bg/far', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-  drawAsset(ctx, 'bg/mid', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-  drawAsset(ctx, 'bg/near', 0, LOGICAL_HEIGHT - 180, LOGICAL_WIDTH, 180);
-  ctx.restore();
+
+  // Background layers (cached offscreen with gentle parallax & drift)
+  if (scenery) {
+    scenery.draw(ctx, room.id, isMirrored, player.x, elapsed, reducedMotion);
+  } else {
+    ctx.save();
+    if (isMirrored) {
+      ctx.translate(LOGICAL_WIDTH, 0);
+      ctx.scale(-1, 1);
+    }
+    drawAsset(ctx, 'bg/far', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    drawAsset(ctx, 'bg/mid', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    drawAsset(ctx, 'bg/near', 0, LOGICAL_HEIGHT - 180, LOGICAL_WIDTH, 180);
+    ctx.restore();
+  }
 
   // Active rule tint overlay (15-20% opacity)
   if (activeRules.length > 0) {
@@ -220,8 +236,15 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   // Ila
   ila.draw(ctx, player, gravityScale, outfit, lanternColor);
 
+  // Particles (dust, death burst, exit swirl)
+  if (particles) {
+    particles.draw(ctx);
+  }
+
   // Rule overlays
   drawRuleOverlays(ctx, activeRules);
+
+  ctx.restore(); // End camera shake transform
 
   // Crossing transition flash (0.25 s)
   if (transition && transition.flashTimer > 0) {

@@ -1,7 +1,9 @@
 import { ASSET_MANIFEST, loadAssets } from './assets.js';
+import { AudioEngine } from './audio.js';
 import { IlaAnimator } from './ila.js';
 import { InputController } from './input.js';
 import { createRoom, getTileAt } from './level.js';
+import { SceneryCache, ParticlePool } from './scenery.js';
 import level01 from './levels/level01.json' with { type: 'json' };
 import level02 from './levels/level02.json' with { type: 'json' };
 import level03 from './levels/level03.json' with { type: 'json' };
@@ -101,12 +103,10 @@ export class Game {
     this.ui = new UIManager();
     this.save = loadSaveData();
     this.input.applyTouchSettings(this.save.settings);
-
-    // Stub audio adapter until Step 9 Web Audio synthesis
-    this.audio = {
-      setSettings: () => {},
-      playClick: () => {}
-    };
+    this.audio = new AudioEngine(this.save.settings);
+    this.scenery = new SceneryCache();
+    this.particles = new ParticlePool();
+    this.shake = 0;
 
     this.levelIndex = 0;
     this.room = createRoom(LEVELS[this.levelIndex], true);
@@ -146,6 +146,7 @@ export class Game {
     this._onResize = this._onResize.bind(this);
     this._onVisibilityChange = this._onVisibilityChange.bind(this);
     this._onCanvasPointerDown = this._onCanvasPointerDown.bind(this);
+    this._unlockAudio = this._unlockAudio.bind(this);
   }
 
   start() {
@@ -153,6 +154,8 @@ export class Game {
 
     this.input.attach();
     this.canvas.addEventListener('pointerdown', this._onCanvasPointerDown);
+    window.addEventListener('pointerdown', this._unlockAudio, { once: true, passive: true });
+    window.addEventListener('keydown', this._unlockAudio, { once: true, passive: true });
     window.addEventListener('resize', this._onResize);
     window.addEventListener('orientationchange', this._onResize);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
@@ -216,6 +219,10 @@ export class Game {
     }
   }
 
+  _unlockAudio() {
+    this.audio.unlock();
+  }
+
   _loadLevel(index, resetDeaths = true) {
     this.levelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
     this.room = createRoom(LEVELS[this.levelIndex], true);
@@ -223,6 +230,8 @@ export class Game {
     this.crossings = 0;
     this.roomTime = 0;
     this.celebrating = false;
+    this.particles.clear();
+    this.shake = 0;
     if (resetDeaths) {
       this.deathsInRoom = 0;
     }
@@ -394,6 +403,10 @@ export class Game {
     if (this.transition.flashTimer > 0) {
       this.transition.flashTimer = Math.max(0, this.transition.flashTimer - dt);
     }
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt * 3.5);
+    }
+    this.particles.update(dt);
 
     const gravityScale = queryGravityScale(this.activeRules);
 
@@ -431,6 +444,14 @@ export class Game {
     stepPlayer(this.player, mappedInput, dt, this._isTileSolid, gravityScale);
     this.ila.update(this.player, dt, gravityScale, 'playing');
 
+    if (this.player.justJumped) {
+      this.audio.playJump();
+    } else if (this.player.justLanded) {
+      this.audio.playLand();
+      const dustY = gravityScale < 0 ? this.player.y : this.player.y + this.player.h;
+      this.particles.spawnDust(this.player.x + this.player.w * 0.5, dustY, gravityScale);
+    }
+
     const worldDt = dt * queryWorldTimeScale(this.activeRules);
     this._updateWorldEntities(worldDt);
 
@@ -462,6 +483,9 @@ export class Game {
     this.transition.freezeTimer = CROSSING_FREEZE_DURATION;
     this.transition.flashTimer = CROSSING_FLASH_DURATION;
     this.transition.tint = toggledRule ? toggledRule.tint : '#ffffff';
+    if (toggledRule) {
+      this.audio.playRuleCrossing(toggledRule.id);
+    }
     this.setState(GAME_STATES.TRANSITION);
   }
 
@@ -503,6 +527,8 @@ export class Game {
         const by = (g.button[1] + 1) * TILE_SIZE - 14;
         if (aabbOverlap(p.x, p.y, p.w, p.h, bx, by, 24, 14)) {
           g.open = true;
+          this.audio.playButton();
+          this.audio.playGate();
         }
       }
     }
@@ -586,11 +612,19 @@ export class Game {
       };
       this.celebrating = true;
       this.stateTimer = COMPLETE_CELEBRATE_DURATION;
+      this.audio.playExit();
+      this.particles.spawnExitSwirl(exX + 24, exY + 36);
     }
   }
 
   _triggerDeath() {
     this.deathsInRoom += 1;
+    this.shake = 1;
+    this.audio.playDeath();
+    this.particles.spawnDeathBurst(
+      this.player.x + this.player.w * 0.5,
+      this.player.y + this.player.h * 0.5
+    );
     this.setState(GAME_STATES.DEAD);
     this.stateTimer = DEATH_DURATION;
     this.player.vx = 0;
@@ -637,6 +671,10 @@ export class Game {
       outfit: this.save.selectedOutfit,
       lanternColor: getLanternColorHex(this.save),
       deathsInRoom: this.deathsInRoom,
+      scenery: this.scenery,
+      particles: this.particles,
+      reducedMotion: this.save.settings.reducedMotion,
+      shake: this.shake,
       debug: this.debug
     });
 
