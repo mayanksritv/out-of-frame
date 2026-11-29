@@ -155,39 +155,27 @@ export function drawRuleOverlays(ctx, activeRules) {
   }
 }
 
-export function drawRuleChips(ctx, activeRules, startX = 14, startY = 56) {
+export function drawRuleChips(ctx, activeRules, startX = 16, startY = 54) {
   let x = startX;
   for (let i = 0; i < activeRules.length; i++) {
     const rule = activeRules[i];
     ctx.save();
     ctx.font = '600 14px Fredoka, system-ui, sans-serif';
     const textW = ctx.measureText(rule.name).width;
-    const chipW = 36 + textW + 16;
-    const chipH = 32;
 
-    // Fast soft drop shadow (avoids expensive mobile shadowBlur)
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-    ctx.beginPath();
-    ctx.roundRect(x, startY + 3, chipW, chipH, 16);
-    ctx.fill();
+    // Minimal icon + name with soft text shadow (no heavy blocky chip)
+    drawAsset(ctx, rule.icon, x, startY, 22, 22);
 
-    ctx.fillStyle = 'rgba(12, 24, 18, 0.78)';
-    ctx.strokeStyle = rule.tint;
-    ctx.lineWidth = 1.75;
-    ctx.beginPath();
-    ctx.roundRect(x, startY, chipW, chipH, 16);
-    ctx.fill();
-    ctx.stroke();
-
-    drawAsset(ctx, rule.icon, x + 7, startY + 4, 24, 24);
-
-    ctx.fillStyle = '#eef6ea';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(rule.name, x + 36, startY + chipH * 0.5 + 1);
+    ctx.fillText(rule.name, x + 29, startY + 12);
+
+    ctx.fillStyle = rule.tint;
+    ctx.fillText(rule.name, x + 28, startY + 11);
     ctx.restore();
 
-    x += chipW + 10;
+    x += 28 + textW + 18;
   }
 }
 

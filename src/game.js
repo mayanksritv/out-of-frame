@@ -47,6 +47,7 @@ import {
   persistSaveData,
   recordLevelCompletion
 } from './storage.js';
+import { TitleScene } from './title.js';
 import { UIManager } from './ui.js';
 
 export const FIXED_DT = 1 / 120;
@@ -74,6 +75,7 @@ const LEVELS = [
 export const GAME_STATES = {
   LOADING: 'Loading',
   MENU: 'Menu',
+  HOW_TO_PLAY: 'HowToPlay',
   LEVEL_SELECT: 'LevelSelect',
   OUTFITS: 'Outfits',
   SETTINGS: 'Settings',
@@ -104,6 +106,7 @@ export class Game {
     this.input = new InputController(touchControls);
     this.ila = new IlaAnimator();
     this.ui = new UIManager();
+    this.titleScene = new TitleScene();
     this.save = loadSaveData();
     this.input.applyTouchSettings(this.save.settings);
     this.audio = new AudioEngine(this.save.settings);
@@ -154,6 +157,7 @@ export class Game {
     this.pausedBySystem = false;
     this.debug = false;
     this.stateTimer = 0;
+    this.stateAnimTime = 0;
 
     this.loadProgress = 0;
     this.loadedCount = 0;
@@ -176,6 +180,8 @@ export class Game {
     this._onResize = this._onResize.bind(this);
     this._onVisibilityChange = this._onVisibilityChange.bind(this);
     this._onCanvasPointerDown = this._onCanvasPointerDown.bind(this);
+    this._onCanvasPointerMove = this._onCanvasPointerMove.bind(this);
+    this._onWindowKeyDown = this._onWindowKeyDown.bind(this);
     this._unlockAudio = this._unlockAudio.bind(this);
   }
 
@@ -184,6 +190,8 @@ export class Game {
 
     this.input.attach();
     this.canvas.addEventListener('pointerdown', this._onCanvasPointerDown);
+    this.canvas.addEventListener('pointermove', this._onCanvasPointerMove);
+    window.addEventListener('keydown', this._onWindowKeyDown);
     window.addEventListener('pointerdown', this._unlockAudio, { once: true, passive: true });
     window.addEventListener('keydown', this._unlockAudio, { once: true, passive: true });
     window.addEventListener('resize', this._onResize);
@@ -224,21 +232,29 @@ export class Game {
     this.scenery.dispose();
     disposeRenderCaches();
     this.canvas.removeEventListener('pointerdown', this._onCanvasPointerDown);
+    this.canvas.removeEventListener('pointermove', this._onCanvasPointerMove);
+    window.removeEventListener('keydown', this._onWindowKeyDown);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
   }
 
   setState(nextState) {
-    if (nextState !== GAME_STATES.SETTINGS) {
+    if (nextState !== GAME_STATES.SETTINGS && nextState !== GAME_STATES.HOW_TO_PLAY) {
       this.returnState = GAME_STATES.MENU;
     }
     this.state = nextState;
+    this.stateAnimTime = 0;
+    if (nextState === GAME_STATES.MENU) {
+      this.titleScene.reset();
+    }
     if (nextState === GAME_STATES.PLAYING) {
       this.accumulator = 0;
     }
     const showTouch =
-      nextState === GAME_STATES.PLAYING || nextState === GAME_STATES.TRANSITION;
+      nextState === GAME_STATES.MENU ||
+      nextState === GAME_STATES.PLAYING ||
+      nextState === GAME_STATES.TRANSITION;
     this.input.setTouchControlsVisible(showTouch);
   }
 
@@ -332,6 +348,23 @@ export class Game {
     return queryTileSolid(this.activeRules, code);
   }
 
+  _onCanvasPointerMove(e) {
+    if (this.state !== GAME_STATES.MENU) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const lx = ((e.clientX - rect.left) / rect.width) * LOGICAL_WIDTH;
+    const ly = ((e.clientY - rect.top) / rect.height) * LOGICAL_HEIGHT;
+    this.titleScene.handlePointerMove(lx, ly);
+  }
+
+  _onWindowKeyDown(e) {
+    if (this.state === GAME_STATES.MENU) {
+      if (e.code === 'Tab' || e.code === 'Enter') {
+        e.preventDefault();
+        this.titleScene.handleKey(e.code, this);
+      }
+    }
+  }
+
   _onCanvasPointerDown(e) {
     if (
       this.state === GAME_STATES.PLAYING ||
@@ -344,6 +377,11 @@ export class Game {
     const rect = this.canvas.getBoundingClientRect();
     const lx = ((e.clientX - rect.left) / rect.width) * LOGICAL_WIDTH;
     const ly = ((e.clientY - rect.top) / rect.height) * LOGICAL_HEIGHT;
+    if (this.state === GAME_STATES.MENU) {
+      this.titleScene.handlePointerMove(lx, ly);
+      this.titleScene.handleTap(lx, ly, this);
+      return;
+    }
     this.ui.handleTap(lx, ly);
   }
 
@@ -445,7 +483,8 @@ export class Game {
         this.state === GAME_STATES.LEVEL_SELECT ||
         this.state === GAME_STATES.OUTFITS ||
         this.state === GAME_STATES.SETTINGS ||
-        this.state === GAME_STATES.CREDITS
+        this.state === GAME_STATES.CREDITS ||
+        this.state === GAME_STATES.HOW_TO_PLAY
       ) {
         this.setState(GAME_STATES.MENU);
       }
@@ -457,6 +496,10 @@ export class Game {
         this.state === GAME_STATES.PAUSED)
     ) {
       this.restartRoom();
+    }
+
+    if (!this.pausedBySystem) {
+      this.stateAnimTime += frameDt;
     }
 
     if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED) {
@@ -474,6 +517,11 @@ export class Game {
   _fixedUpdate(dt) {
     this.elapsed += dt;
     this.anim.update(dt);
+
+    if (this.state === GAME_STATES.MENU) {
+      this.titleScene.update(dt, this);
+      return;
+    }
 
     if (
       this.state !== GAME_STATES.PLAYING &&
@@ -929,7 +977,21 @@ export class Game {
       return;
     }
     if (this.state === GAME_STATES.MENU) {
-      this.ui.renderMenu(ctx, this);
+      this.titleScene.render(ctx, this);
+      return;
+    }
+    if (this.state === GAME_STATES.HOW_TO_PLAY) {
+      this.ui.clearButtons();
+      this.ui.drawBackdrop(ctx, this.elapsed);
+      this.ui.drawArchButton(ctx, 24, 18, 110, 42, '← Back');
+      this.ui.addButton(24, 18, 110, 42, () => {
+        this.playUiClick();
+        this.setState(GAME_STATES.MENU);
+      });
+      ctx.fillStyle = '#eef6ea';
+      ctx.font = '700 28px Fredoka, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('How It Works (coming in Step 4)', LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5);
       return;
     }
     if (this.state === GAME_STATES.LEVEL_SELECT) {

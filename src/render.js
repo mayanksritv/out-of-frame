@@ -440,8 +440,8 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     drawAsset(ctx, 'props/ring', rCol * TILE_SIZE + 3, r.row * TILE_SIZE + 3 + bob, 24, 24);
   }
 
-  // Open edge mist curtains
-  drawEdgeCurtains(ctx, room, elapsed, simpleMist);
+  // Open edge mist curtains & active rule edge glow
+  drawEdgeCurtains(ctx, room, elapsed, simpleMist, activeRules);
 
   // Glowing vine link-lines & travelling chain pulses
   if (chain && room.chains.length > 0) {
@@ -746,44 +746,58 @@ function drawChainLogPanel(ctx, chain) {
 
 function drawModernHud(ctx, room, crossings, activeRules) {
   const title = `Room ${room.id}: ${room.name}`;
-  const crossText = `Crossings ${crossings}/${room.par}`;
+  const dotCount = Math.max(room.par, crossings);
+  const dotsWidth = dotCount > 0 ? dotCount * 16 + 10 : 0;
 
   ctx.save();
   ctx.font = '700 15px Fredoka, system-ui, sans-serif';
   const titleW = ctx.measureText(title).width;
-  ctx.font = '600 14px Fredoka, system-ui, sans-serif';
-  const crossW = ctx.measureText(crossText).width;
-  const panelW = Math.max(300, 46 + titleW + 26 + crossW + 20);
+  const panelW = Math.max(220, 48 + titleW + dotsWidth + 20);
 
-  // Fast soft drop shadow (avoids mobile shadowBlur cost)
+  // Soft drop shadow
   ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
   ctx.beginPath();
-  ctx.roundRect(14, 13, panelW, 38, 14);
+  ctx.roundRect(14, 13, panelW, 36, 18);
   ctx.fill();
 
   ctx.fillStyle = 'rgba(12, 24, 18, 0.74)';
   ctx.strokeStyle = 'rgba(166, 235, 198, 0.35)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(14, 10, panelW, 38, 14);
+  ctx.roundRect(14, 10, panelW, 36, 18);
   ctx.fill();
   ctx.stroke();
 
-  drawAsset(ctx, 'ui/badge-open', 22, 15, 22, 27);
+  drawAsset(ctx, 'ui/badge-open', 22, 14, 22, 27);
 
   ctx.fillStyle = '#eef6ea';
   ctx.font = '700 15px Fredoka, system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 50, 29);
+  ctx.fillText(title, 50, 28);
 
-  ctx.fillStyle = crossings <= room.par ? '#8ef0c0' : '#ffd166';
-  ctx.font = '600 14px Fredoka, system-ui, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(crossText, 14 + panelW - 16, 29);
+  // Lantern dots for crossings out of par
+  const dotStartX = 14 + panelW - 18 - (dotCount - 1) * 16;
+  for (let i = 0; i < dotCount; i++) {
+    const dx = dotStartX + i * 16;
+    const dy = 28;
+    const lit = i < crossings;
+    const overPar = i >= room.par;
+
+    ctx.beginPath();
+    ctx.arc(dx, dy, 5, 0, Math.PI * 2);
+    if (lit) {
+      ctx.fillStyle = overPar ? '#f28482' : '#ffd97d';
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(166, 235, 198, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 
-  drawRuleChips(ctx, activeRules, 14, 56);
+  drawRuleChips(ctx, activeRules, 16, 52);
 }
 
 function drawRoomIntroCard(ctx, room, theme, introTimer) {
@@ -937,30 +951,31 @@ function renderLightingPass(
   ctx.restore();
 }
 
-function drawEdgeCurtains(ctx, room, elapsed, simpleMist = false) {
+function drawEdgeCurtains(ctx, room, elapsed, simpleMist = false, activeRules = []) {
   const pulse = 0.65 + 0.35 * Math.sin(elapsed * 4.5);
 
   const drawCurtain = (edge, x1, y1, x2, y2, gx, gy, gw, gh) => {
     const rule = getRuleForEdge(edge);
     if (!rule) return;
+    const isActive = activeRules.some((r) => r.edge === edge);
     ctx.save();
     if (!simpleMist) {
       const grad = ctx.createLinearGradient(
         edge === 'left' ? 0 : edge === 'right' ? LOGICAL_WIDTH : 0,
         edge === 'top' ? 0 : edge === 'bottom' ? LOGICAL_HEIGHT : 0,
-        edge === 'left' ? 28 : edge === 'right' ? LOGICAL_WIDTH - 28 : 0,
-        edge === 'top' ? 28 : edge === 'bottom' ? LOGICAL_HEIGHT - 28 : 0
+        edge === 'left' ? (isActive ? 42 : 28) : edge === 'right' ? LOGICAL_WIDTH - (isActive ? 42 : 28) : 0,
+        edge === 'top' ? (isActive ? 42 : 28) : edge === 'bottom' ? LOGICAL_HEIGHT - (isActive ? 42 : 28) : 0
       );
       grad.addColorStop(0, rule.tint);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = 0.28 * pulse;
+      ctx.globalAlpha = (isActive ? 0.48 : 0.28) * pulse;
       ctx.fillStyle = grad;
       ctx.fillRect(gx, gy, gw, gh);
     }
 
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = isActive ? 1 : 0.85;
     ctx.strokeStyle = rule.tint;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = isActive ? 6 : 4;
     ctx.setLineDash([12, 8]);
     ctx.lineDashOffset = -elapsed * 32;
     ctx.beginPath();

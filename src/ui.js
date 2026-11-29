@@ -571,25 +571,37 @@ export class UIManager {
 
   renderPauseOverlay(ctx, game) {
     this.clearButtons();
-    ctx.fillStyle = 'rgba(11, 20, 16, 0.68)';
+    const anim = game.save.settings.reducedMotion ? 1 : Math.min(1, (game.stateAnimTime || 0) / 0.25);
+
+    ctx.fillStyle = `rgba(10, 20, 15, ${0.72 * anim})`;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    // Closing dashed frame around the paused room
+    ctx.save();
+    const inset = 24 + (1 - anim) * 40;
+    ctx.strokeStyle = 'rgba(124, 224, 181, 0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(inset, inset, LOGICAL_WIDTH - inset * 2, LOGICAL_HEIGHT - inset * 2);
+    ctx.restore();
 
     ctx.fillStyle = 'rgba(18, 38, 28, 0.94)';
     ctx.strokeStyle = '#7ce0b5';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(LOGICAL_WIDTH * 0.5 - 170, 96, 340, 348, 24);
+    ctx.roundRect(LOGICAL_WIDTH * 0.5 - 170, 78, 340, 384, 24);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#eef6ea';
     ctx.font = '700 28px Fredoka, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Paused', LOGICAL_WIDTH * 0.5, 138);
+    ctx.fillText('Paused', LOGICAL_WIDTH * 0.5, 118);
 
     const items = [
       { label: 'Resume', fn: () => game.setState('Playing') },
       { label: 'Restart Room', fn: () => game.restartRoom() },
+      { label: 'Rooms', fn: () => game.setState('LevelSelect') },
       {
         label: 'Settings',
         fn: () => {
@@ -597,15 +609,20 @@ export class UIManager {
           game.setState('Settings');
         }
       },
-      { label: 'Room Select', fn: () => game.setState('LevelSelect') },
-      { label: 'Main Menu', fn: () => game.setState('Menu') }
+      {
+        label: 'How it works',
+        fn: () => {
+          game.returnState = 'Paused';
+          game.setState('HowToPlay');
+        }
+      }
     ];
 
     for (let i = 0; i < items.length; i++) {
       const bx = LOGICAL_WIDTH * 0.5 - 120;
-      const by = 164 + i * 52;
-      this.drawArchButton(ctx, bx, by, 240, 42, items[i].label);
-      this.addButton(bx, by, 240, 42, () => {
+      const by = 144 + i * 54;
+      this.drawArchButton(ctx, bx, by, 240, 44, items[i].label);
+      this.addButton(bx, by, 240, 44, () => {
         game.playUiClick();
         items[i].fn();
       });
@@ -614,7 +631,9 @@ export class UIManager {
 
   renderLevelComplete(ctx, game, totalLevels) {
     this.clearButtons();
-    ctx.fillStyle = 'rgba(11, 20, 16, 0.65)';
+    const t = game.save.settings.reducedMotion ? 1 : Math.min(1, (game.stateAnimTime || 0) / 0.5);
+
+    ctx.fillStyle = `rgba(11, 20, 16, ${0.65 * Math.min(1, t * 2)})`;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
     ctx.fillStyle = 'rgba(18, 38, 28, 0.95)';
@@ -628,20 +647,25 @@ export class UIManager {
     ctx.fillStyle = '#8ef0c0';
     ctx.font = '700 28px Fredoka, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`Room ${game.room.id} Clear!`, LOGICAL_WIDTH * 0.5, 132);
+    ctx.fillText(`Room ${game.room.id} Clear!`, LOGICAL_WIDTH * 0.5, 130);
 
     const comp = game.lastCompletion || { earnedRings: 1, shardsGained: 0, crossings: 0, par: 0, time: 0 };
 
-    // 3 rings
+    // 3 rings floating into place
     for (let r = 0; r < 3; r++) {
+      const rt = Math.max(0, Math.min(1, (t - r * 0.18) / 0.35));
+      const offsetY = (1 - rt) * 24;
+      ctx.save();
+      ctx.globalAlpha = rt;
       drawAsset(
         ctx,
         r < comp.earnedRings ? 'ui/ring-earned' : 'ui/ring-empty',
         LOGICAL_WIDTH * 0.5 - 78 + r * 56,
-        156,
+        154 - offsetY,
         44,
         44
       );
+      ctx.restore();
     }
 
     ctx.fillStyle = '#eef6ea';
@@ -649,12 +673,14 @@ export class UIManager {
     ctx.fillText(
       `Crossings: ${comp.crossings} (Par ${comp.par})   •   Time: ${comp.time.toFixed(1)}s`,
       LOGICAL_WIDTH * 0.5,
-      232
+      230
     );
 
-    if (comp.shardsGained > 0) {
-      ctx.fillStyle = '#6ce5e8';
-      ctx.fillText(`+${comp.shardsGained} Shards Earned!`, LOGICAL_WIDTH * 0.5, 262);
+    if (comp.shardsGained > 0 || game.room.mainChainCompleted) {
+      ctx.fillStyle = '#ffd97d';
+      const chainNote = game.room.mainChainCompleted ? '⚡ Chain Complete!  ' : '';
+      const shardNote = comp.shardsGained > 0 ? `+${comp.shardsGained} Shards` : '';
+      ctx.fillText(`${chainNote}${shardNote}`, LOGICAL_WIDTH * 0.5, 260);
     }
 
     // Play / Next button
@@ -691,50 +717,54 @@ export class UIManager {
     ctx.strokeStyle = '#ffd97d';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(LOGICAL_WIDTH * 0.5 - 260, 74, 520, 392, 28);
+    ctx.roundRect(LOGICAL_WIDTH * 0.5 - 270, 70, 540, 400, 28);
     ctx.fill();
     ctx.stroke();
 
-    drawAsset(ctx, 'ila/celebrate', LOGICAL_WIDTH * 0.5 - 36, 98, 72, 90);
+    drawAsset(ctx, 'ila/celebrate', LOGICAL_WIDTH * 0.5 - 36, 92, 72, 90);
 
     ctx.fillStyle = '#ffd97d';
     ctx.font = '700 30px Fredoka, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Forest Restored!', LOGICAL_WIDTH * 0.5, 214);
+    ctx.fillText('Forest Restored!', LOGICAL_WIDTH * 0.5, 206);
 
     let totalRings = 0;
-    for (const k in game.save.rings) {
-      totalRings += game.save.rings[k] || 0;
-    }
+    for (const k in game.save.rings) totalRings += game.save.rings[k] || 0;
+    let totalTime = 0;
+    for (const k in game.save.bestTime) totalTime += game.save.bestTime[k] || 0;
+    const totalChains = getChainBadgeCount(game.save);
 
     ctx.fillStyle = '#eef6ea';
-    ctx.font = '600 18px Fredoka, system-ui, sans-serif';
+    ctx.font = '600 17px Fredoka, system-ui, sans-serif';
     ctx.fillText(
-      `Total Rings: ${totalRings} / 36   •   Shards: ${game.save.shards}`,
+      `Rings: ${totalRings}/36   •   ⚡ Chains: ${totalChains}/12   •   Time: ${totalTime.toFixed(1)}s`,
       LOGICAL_WIDTH * 0.5,
-      258
+      248
     );
 
     ctx.fillStyle = '#a9c7b5';
     ctx.font = '500 15px Fredoka, system-ui, sans-serif';
-    ctx.fillText('Ila carried the lantern safely through all 12 rooms.', LOGICAL_WIDTH * 0.5, 292);
+    ctx.fillText('Ila carried the lantern safely through all 12 rooms.', LOGICAL_WIDTH * 0.5, 284);
 
-    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 175, 336, 160, 48, 'Room Select');
-    this.addButton(LOGICAL_WIDTH * 0.5 - 175, 336, 160, 48, () => {
+    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 120, 322, 240, 52, 'Play Again', {
+      active: true,
+      accent: '#ffd97d'
+    });
+    this.addButton(LOGICAL_WIDTH * 0.5 - 120, 322, 240, 52, () => {
+      game.playUiClick();
+      game.startLevel(0);
+    });
+
+    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 175, 394, 160, 46, 'Rooms');
+    this.addButton(LOGICAL_WIDTH * 0.5 - 175, 394, 160, 46, () => {
       game.playUiClick();
       game.setState('LevelSelect');
     });
 
-    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 + 15, 336, 160, 48, 'Credits');
-    this.addButton(LOGICAL_WIDTH * 0.5 + 15, 336, 160, 48, () => {
+    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 + 15, 394, 160, 46, 'Credits');
+    this.addButton(LOGICAL_WIDTH * 0.5 + 15, 394, 160, 46, () => {
       game.playUiClick();
       game.setState('Credits');
-    });
-
-    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 90, 400, 180, 44, 'Main Menu');
-    this.addButton(LOGICAL_WIDTH * 0.5 - 90, 400, 180, 44, () => {
-      game.playUiClick();
-      game.setState('Menu');
     });
   }
 }
