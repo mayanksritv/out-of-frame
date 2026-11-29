@@ -3,7 +3,8 @@ import { AudioEngine } from './audio.js';
 import { IlaAnimator } from './ila.js';
 import { InputController } from './input.js';
 import { createRoom, getTileAt } from './level.js';
-import { SceneryCache, ParticlePool } from './scenery.js';
+import { AmbientParticleSystem, LanternTrail, ParticlePool, SceneryCache } from './scenery.js';
+import { getTheme } from './themes.js';
 import level01 from './levels/level01.json' with { type: 'json' };
 import level02 from './levels/level02.json' with { type: 'json' };
 import level03 from './levels/level03.json' with { type: 'json' };
@@ -106,6 +107,8 @@ export class Game {
     this.audio = new AudioEngine(this.save.settings);
     this.scenery = new SceneryCache();
     this.particles = new ParticlePool();
+    this.ambientParticles = new AmbientParticleSystem();
+    this.lanternTrail = new LanternTrail();
     this.shake = 0;
 
     this.levelIndex = 0;
@@ -231,7 +234,13 @@ export class Game {
     this.roomTime = 0;
     this.celebrating = false;
     this.particles.clear();
+    this.lanternTrail.clear();
     this.shake = 0;
+    const isTouch =
+      this.input.touchDetected ||
+      window.matchMedia('(pointer: coarse)').matches ||
+      navigator.maxTouchPoints > 0;
+    this.ambientParticles.configure(this.room.id, getTheme(this.room.id), isTouch);
     if (resetDeaths) {
       this.deathsInRoom = 0;
     }
@@ -407,6 +416,7 @@ export class Game {
       this.shake = Math.max(0, this.shake - dt * 3.5);
     }
     this.particles.update(dt);
+    this.ambientParticles.update(dt, this.save.settings.reducedMotion);
 
     const gravityScale = queryGravityScale(this.activeRules);
 
@@ -443,6 +453,10 @@ export class Game {
 
     stepPlayer(this.player, mappedInput, dt, this._isTileSolid, gravityScale);
     this.ila.update(this.player, dt, gravityScale, 'playing');
+
+    const lx = this.player.x + this.player.w * 0.5 + this.player.facing * 12;
+    const ly = gravityScale < 0 ? this.player.y + this.player.h - 8 : this.player.y + 8;
+    this.lanternTrail.record(lx, ly, dt);
 
     if (this.player.justJumped) {
       this.audio.playJump();
@@ -673,6 +687,8 @@ export class Game {
       deathsInRoom: this.deathsInRoom,
       scenery: this.scenery,
       particles: this.particles,
+      ambientParticles: this.ambientParticles,
+      lanternTrail: this.lanternTrail,
       reducedMotion: this.save.settings.reducedMotion,
       shake: this.shake,
       debug: this.debug

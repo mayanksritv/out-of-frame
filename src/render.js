@@ -159,6 +159,8 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     deathsInRoom = 0,
     scenery = null,
     particles = null,
+    ambientParticles = null,
+    lanternTrail = null,
     reducedMotion = false,
     shake = 0,
     debug = false
@@ -189,6 +191,16 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     drawAsset(ctx, 'bg/mid', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     drawAsset(ctx, 'bg/near', 0, LOGICAL_HEIGHT - 180, LOGICAL_WIDTH, 180);
     ctx.restore();
+  }
+
+  // Slow diagonal light rays (behind tiles/props)
+  if (theme.rays) {
+    drawLightRays(ctx, theme, elapsed, reducedMotion);
+  }
+
+  // Ambient theme particles
+  if (ambientParticles) {
+    ambientParticles.draw(ctx, elapsed);
   }
 
   // Cached static solid tiles (#)
@@ -351,7 +363,10 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     drawContactShadow(ctx, player.x + player.w * 0.5, shadowY, 13);
   }
 
-  // Ila
+  // Lantern light trail & Ila
+  if (lanternTrail) {
+    lanternTrail.draw(ctx, lanternColor, reducedMotion);
+  }
   ila.draw(ctx, player, gravityScale, outfit, lanternColor);
 
   // Particles
@@ -421,6 +436,34 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   if (debug) {
     renderDebugOverlay(ctx, room, player, ila, activeRules);
   }
+}
+
+function drawLightRays(ctx, theme, elapsed, reducedMotion) {
+  const sway = reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 24;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const intensity = theme.rayIntensity || 0.2;
+
+  for (let i = 0; i < 4; i++) {
+    const topX = 110 + i * 210 + sway * (i % 2 === 0 ? 1 : -0.7);
+    const botX = topX + 160;
+    const width = 64 + (i % 2) * 28;
+    const grad = ctx.createLinearGradient(topX, 0, botX, LOGICAL_HEIGHT);
+    grad.addColorStop(0, theme.lightColor || '#ffe79e');
+    grad.addColorStop(0.7, theme.lightColor || '#ffe79e');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+    ctx.globalAlpha = intensity * (0.65 + 0.35 * Math.sin(elapsed * 0.8 + i));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(topX, 0);
+    ctx.lineTo(topX + width, 0);
+    ctx.lineTo(botX + width * 1.4, LOGICAL_HEIGHT);
+    ctx.lineTo(botX, LOGICAL_HEIGHT);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawContactShadow(ctx, cx, y, radiusX) {
