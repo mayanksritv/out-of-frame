@@ -1,9 +1,11 @@
 import { drawAsset, getImage } from './assets.js';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from './physics.js';
+import { getTheme } from './themes.js';
 
 /**
  * Caches composed parallax background layers on offscreen canvases and
- * redraws only when mirror state or room changes.
+ * redraws only when roomId or mirror state changes.
+ * Uses globalCompositeOperation instead of ctx.filter for iOS Safari compatibility.
  */
 export class SceneryCache {
   constructor() {
@@ -24,39 +26,155 @@ export class SceneryCache {
     return c;
   }
 
-  _composeLayer(canvas, assetName, mirrored, mode) {
+  dispose() {
+    this.cachedMirrored = null;
+    this.cachedRoomId = null;
+    for (const key of ['far', 'mid', 'near']) {
+      const c = this.layers[key];
+      if (c) {
+        c.getContext('2d').clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      }
+    }
+  }
+
+  _resolveImage(preferredKey, fallbackKey) {
+    return getImage(preferredKey) || getImage(fallbackKey);
+  }
+
+  _drawWrappedImage(ctx, img, dx, dy, dw, dh, offsetX) {
+    let ox = offsetX % LOGICAL_WIDTH;
+    if (ox > 0) ox -= LOGICAL_WIDTH;
+    ctx.drawImage(img, dx + ox, dy, dw, dh);
+    if (ox !== 0) {
+      ctx.drawImage(img, dx + ox + LOGICAL_WIDTH, dy, dw, dh);
+    }
+  }
+
+  _composeFar(theme, worldMirrored) {
+    const canvas = this.layers.far;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    // 1. Sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+    sky.addColorStop(0, theme.skyTop);
+    sky.addColorStop(1, theme.skyBottom);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    // 2. Far image (with theme offset & mirror)
+    const img = this._resolveImage(theme.farImage, 'bg/far');
+    const flip = Boolean(theme.mirrorFar) !== Boolean(worldMirrored);
     ctx.save();
-    if (mirrored) {
+    if (flip) {
+      ctx.translate(LOGICAL_WIDTH, 0);
+      ctx.scale(-1, 1);
+    }
+    if (img) {
+      const scale = Math.max(LOGICAL_WIDTH / img.naturalWidth, LOGICAL_HEIGHT / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      ctx.globalAlpha = 0.78;
+      this._drawWrappedImage(
+        ctx,
+        img,
+        (LOGICAL_WIDTH - dw) * 0.5,
+        (LOGICAL_HEIGHT - dh) * 0.5,
+        dw,
+        dh,
+        theme.offsetFar || 0
+      );
+    } else {
+      drawAsset(ctx, 'bg/far', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    }
+    ctx.restore();
+
+    // 3. Optional aurora ribbons (Room 11)
+    if (theme.auroraRibbons) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const aur = ctx.createLinearGradient(0, 30, LOGICAL_WIDTH, 220);
+      aur.addColorStop(0, 'rgba(100, 232, 199, 0.25)');
+      aur.addColorStop(0.5, 'rgba(157, 117, 203, 0.22)');
+      aur.addColorStop(1, 'rgba(124, 224, 181, 0.25)');
+      ctx.fillStyle = aur;
+      ctx.beginPath();
+      ctx.moveTo(0, 90);
+      ctx.bezierCurveTo(280, 20, 620, 170, LOGICAL_WIDTH, 70);
+      ctx.lineTo(LOGICAL_WIDTH, 190);
+      ctx.bezierCurveTo(620, 250, 280, 110, 0, 180);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 4. Phone-safe blend tint (no ctx.filter)
+    if (theme.farTint) {
+      ctx.save();
+      ctx.globalCompositeOperation = theme.farTint.blend || 'multiply';
+      ctx.globalAlpha = theme.farTint.strength;
+      ctx.fillStyle = theme.farTint.color;
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      ctx.restore();
+    }
+
+    // 5. Depth fog band behind mid layer
+    const fog = ctx.createLinearGradient(0, LOGICAL_HEIGHT * 0.35, 0, LOGICAL_HEIGHT);
+    fog.addColorStop(0, 'rgba(0,0,0,0)');
+    fog.addColorStop(1, theme.fogColor);
+    ctx.save();
+    ctx.globalAlpha = theme.fogDensity * 0.75;
+    ctx.fillStyle = fog;
+    ctx.fillRect(0, LOGICAL_HEIGHT * 0.35, LOGICAL_WIDTH, LOGICAL_HEIGHT * 0.65);
+    ctx.restore();
+  }
+
+  _composeTransparentLayer(canvas, preferredKey, fallbackKey, tint, mirror, offset, isNear, theme) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    const img = this._resolveImage(preferredKey, fallbackKey);
+    ctx.save();
+    if (mirror) {
       ctx.translate(LOGICAL_WIDTH, 0);
       ctx.scale(-1, 1);
     }
 
-    const img = getImage(assetName);
-    if (!img) {
-      drawAsset(ctx, assetName, 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-      ctx.restore();
-      return;
-    }
-
-    if (mode === 'cover') {
-      const scale = Math.max(LOGICAL_WIDTH / img.naturalWidth, LOGICAL_HEIGHT / img.naturalHeight);
-      const dw = img.naturalWidth * scale;
-      const dh = img.naturalHeight * scale;
-      ctx.drawImage(img, (LOGICAL_WIDTH - dw) * 0.5, (LOGICAL_HEIGHT - dh) * 0.5, dw, dh);
-    } else if (mode === 'mid') {
-      const scale = Math.max(LOGICAL_WIDTH / img.naturalWidth, LOGICAL_HEIGHT / img.naturalHeight);
+    if (img) {
       const dw = LOGICAL_WIDTH;
-      const dh = Math.max(LOGICAL_HEIGHT, img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth));
-      ctx.drawImage(img, 0, (LOGICAL_HEIGHT - dh) * 0.5, dw, dh);
+      const dh = isNear
+        ? img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth)
+        : Math.max(LOGICAL_HEIGHT, img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth));
+      const dy = isNear ? LOGICAL_HEIGHT - Math.min(LOGICAL_HEIGHT * 0.55, dh) : (LOGICAL_HEIGHT - dh) * 0.5;
+      this._drawWrappedImage(ctx, img, 0, dy, dw, dh, offset);
     } else {
-      // near: canvas width, anchored to bottom
-      const dh = img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth);
-      ctx.drawImage(img, 0, LOGICAL_HEIGHT - dh, LOGICAL_WIDTH, dh);
+      drawAsset(ctx, fallbackKey, 0, isNear ? LOGICAL_HEIGHT - 180 : 0, LOGICAL_WIDTH, isNear ? 180 : LOGICAL_HEIGHT);
     }
     ctx.restore();
+
+    // Tint only non-transparent pixels using source-atop (supported on iOS Safari)
+    if (tint) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.globalAlpha = Math.min(0.65, tint.strength * 1.6);
+      ctx.fillStyle = tint.color;
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      ctx.restore();
+    }
+
+    // Fog band between mid & near
+    if (!isNear && theme.fogDensity > 0.15) {
+      const fog = ctx.createLinearGradient(0, LOGICAL_HEIGHT * 0.55, 0, LOGICAL_HEIGHT);
+      fog.addColorStop(0, 'rgba(0,0,0,0)');
+      fog.addColorStop(1, theme.fogColor);
+      ctx.save();
+      ctx.globalAlpha = theme.fogDensity * 0.45;
+      ctx.fillStyle = fog;
+      ctx.fillRect(0, LOGICAL_HEIGHT * 0.55, LOGICAL_WIDTH, LOGICAL_HEIGHT * 0.45);
+      ctx.restore();
+    }
   }
 
   ensureComposed(roomId, mirrored) {
@@ -65,35 +183,62 @@ export class SceneryCache {
     }
     this.cachedRoomId = roomId;
     this.cachedMirrored = mirrored;
-    this._composeLayer(this.layers.far, 'bg/far', mirrored, 'cover');
-    this._composeLayer(this.layers.mid, 'bg/mid', mirrored, 'mid');
-    this._composeLayer(this.layers.near, 'bg/near', mirrored, 'near');
+    const theme = getTheme(roomId);
+
+    this._composeFar(theme, mirrored);
+    this._composeTransparentLayer(
+      this.layers.mid,
+      'bg/mid',
+      'bg/mid',
+      theme.midTint,
+      Boolean(theme.mirrorMid) !== Boolean(mirrored),
+      theme.offsetMid || 0,
+      false,
+      theme
+    );
+    this._composeTransparentLayer(
+      this.layers.near,
+      theme.nearImage,
+      'bg/near',
+      theme.nearTint,
+      Boolean(theme.mirrorNear) !== Boolean(mirrored),
+      theme.offsetNear || 0,
+      true,
+      theme
+    );
   }
 
   /**
-   * Draw cached layers with gentle parallax & slow drift.
+   * Draw cached layers with theme-specific parallax & slow drift.
    */
   draw(ctx, roomId, mirrored, playerX, elapsed, reducedMotion = false) {
     this.ensureComposed(roomId, mirrored);
     if (!this.layers.far) return;
 
+    const theme = getTheme(roomId);
+    const speeds = theme.parallaxSpeeds || { far: 8, mid: 20, near: 34, drift: 4 };
     const normX = (playerX - LOGICAL_WIDTH * 0.5) / LOGICAL_WIDTH;
     const motion = reducedMotion ? 0 : 1;
 
-    // Far layer: subtle parallax
-    const farOff = -normX * 10 * motion;
-    this._drawWrapped(ctx, this.layers.far, farOff);
+    this._drawWrappedCanvas(ctx, this.layers.far, -normX * speeds.far * motion);
+    this._drawWrappedCanvas(
+      ctx,
+      this.layers.mid,
+      (-normX * speeds.mid - elapsed * speeds.drift) * motion
+    );
+    this._drawWrappedCanvas(ctx, this.layers.near, -normX * speeds.near * motion);
 
-    // Mid layer: gentle parallax + slow drift
-    const midOff = (-normX * 22 - elapsed * 6) * motion;
-    this._drawWrapped(ctx, this.layers.mid, midOff);
-
-    // Near layer: stronger parallax
-    const nearOff = -normX * 36 * motion;
-    this._drawWrapped(ctx, this.layers.near, nearOff);
+    // Optional water shimmer on Mossy Creek
+    if (theme.waterShimmer && !reducedMotion) {
+      ctx.save();
+      ctx.globalAlpha = 0.08 + 0.04 * Math.sin(elapsed * 2.5);
+      ctx.fillStyle = theme.lightColor;
+      ctx.fillRect(0, LOGICAL_HEIGHT - 44, LOGICAL_WIDTH, 44);
+      ctx.restore();
+    }
   }
 
-  _drawWrapped(ctx, layerCanvas, offsetX) {
+  _drawWrappedCanvas(ctx, layerCanvas, offsetX) {
     let ox = offsetX % LOGICAL_WIDTH;
     if (ox > 0) ox -= LOGICAL_WIDTH;
     ctx.drawImage(layerCanvas, ox, 0);

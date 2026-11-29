@@ -23,6 +23,14 @@ export const ASSET_MANIFEST = {
   'bg/far': './assets/bg/far.webp',
   'bg/mid': './assets/bg/mid.webp',
   'bg/near': './assets/bg/near.webp',
+  'bg/far-dusk': './assets/bg/far-dusk.png',
+  'bg/near-dusk': './assets/bg/near-dusk.png',
+  'bg/far-night': './assets/bg/far-night.png',
+  'bg/near-night': './assets/bg/near-night.png',
+  'bg/far-sunset': './assets/bg/far-sunset.png',
+  'bg/near-sunset': './assets/bg/near-sunset.png',
+  'bg/far-aurora': './assets/bg/far-aurora.png',
+  'bg/near-aurora': './assets/bg/near-aurora.png',
   'extras/menu-scene': './assets/extras/menu-scene.webp',
 
   // Props
