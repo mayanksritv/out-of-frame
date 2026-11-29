@@ -1,4 +1,5 @@
 import { drawAsset } from './assets.js';
+import { ChainEngine } from './chain.js';
 import { GRID_COLS, GRID_ROWS, LOGICAL_HEIGHT, LOGICAL_WIDTH, TILE_SIZE } from './physics.js';
 import {
   drawRuleChips,
@@ -138,12 +139,22 @@ class TileLayerCache {
 }
 
 const tileCache = new TileLayerCache();
+const vignetteCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+let cachedVignetteStrength = -1;
+if (vignetteCanvas) {
+  vignetteCanvas.width = LOGICAL_WIDTH;
+  vignetteCanvas.height = LOGICAL_HEIGHT;
+}
 
 export function disposeRenderCaches() {
   tileCache.cachedRoomId = null;
   tileCache.cachedMirrored = null;
+  cachedVignetteStrength = -1;
   if (tileCache.canvas) {
     tileCache.canvas.getContext('2d').clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  }
+  if (vignetteCanvas) {
+    vignetteCanvas.getContext('2d').clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
   }
 }
 
@@ -173,6 +184,8 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     shake = 0,
     introTimer = 0,
     celebrateProgress = 0,
+    chain = null,
+    showChainLog = false,
     debug = false
   } = options;
 
@@ -244,6 +257,60 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     }
   }
 
+  // Dynamic vine bridges (from chain actions)
+  for (let i = 0; i < room.bridges.length; i++) {
+    const b = room.bridges[i];
+    if (!b.active) continue;
+    for (let j = 0; j < b.tiles.length; j++) {
+      const [bc, br] = b.tiles[j];
+      const sCol = queryMapColumn(activeRules, bc, GRID_COLS);
+      const bx = sCol * TILE_SIZE;
+      const by = br * TILE_SIZE;
+      ctx.save();
+      ctx.fillStyle = '#2f6f52';
+      ctx.strokeStyle = b.timer > 0 && b.timer < 1.5 ? '#ffd166' : '#8ef0c0';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(bx + 1, by + 2, TILE_SIZE - 2, 12, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Pillars
+  for (let i = 0; i < room.pillars.length; i++) {
+    const pl = room.pillars[i];
+    const pCol = queryMapColumn(activeRules, pl.col, GRID_COLS);
+    const px = pCol * TILE_SIZE + 5;
+    const py = pl.row * TILE_SIZE - 12;
+    ctx.save();
+    ctx.fillStyle = pl.lit ? '#2d5c4d' : '#25332d';
+    ctx.strokeStyle = pl.lit ? '#7ce0b5' : '#4a5e54';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(px, py, 20, 42, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pl.lit ? '#8ef0c0' : '#4a5e54';
+    ctx.beginPath();
+    ctx.arc(px + 10, py + 12, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Shards (chain nodes)
+  for (let i = 0; i < room.shards.length; i++) {
+    const sh = room.shards[i];
+    const sCol = queryMapColumn(activeRules, sh.col, GRID_COLS);
+    const sx = sCol * TILE_SIZE + 5;
+    const sy = sh.row * TILE_SIZE + 3;
+    ctx.save();
+    ctx.globalAlpha = sh.lit ? 1 : 0.4;
+    drawAsset(ctx, 'props/shard', sx, sy, 20, 24);
+    ctx.restore();
+  }
+
   // Thorns
   for (let i = 0; i < room.thorns.length; i++) {
     const t = room.thorns[i];
@@ -264,14 +331,19 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
 
   drawContactShadow(ctx, archCx, ceilingAttached ? room.exit.row * TILE_SIZE + 2 : (room.exit.row + 1) * TILE_SIZE, 26);
 
+  ctx.save();
+  if (!room.archUnlocked) ctx.globalAlpha = 0.42;
   if (ceilingAttached) {
-    ctx.save();
     ctx.translate(archCx, room.exit.row * TILE_SIZE);
     ctx.scale(1, -1);
     drawAsset(ctx, 'props/arch', -30, -90, 60, 90);
-    ctx.restore();
   } else {
     drawAsset(ctx, 'props/arch', archCx - 30, (room.exit.row + 1) * TILE_SIZE - 90, 60, 90);
+  }
+  ctx.restore();
+
+  if (!room.archUnlocked) {
+    drawPadlock(ctx, archCx, archCy);
   }
 
   // Buttons & Gates
@@ -445,6 +517,11 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     drawRoomIntroCard(ctx, room, theme, introTimer);
   }
 
+  // Chain Log panel (toggled with C or touch button)
+  if (showChainLog && chain) {
+    drawChainLogPanel(ctx, chain);
+  }
+
   if (deathsInRoom >= 3 && room.hint) {
     ctx.save();
     ctx.font = '600 14px Fredoka, system-ui, sans-serif';
@@ -469,6 +546,61 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   if (debug) {
     renderDebugOverlay(ctx, room, player, ila, activeRules);
   }
+}
+
+function drawPadlock(ctx, cx, cy) {
+  ctx.save();
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 5, 6, Math.PI, 0);
+  ctx.stroke();
+
+  ctx.fillStyle = '#1b3528';
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - 9, cy - 4, 18, 14, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawChainLogPanel(ctx, chain) {
+  const run = chain.lastRun;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10, 20, 16, 0.88)';
+  ctx.strokeStyle = '#7ce0b5';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(14, LOGICAL_HEIGHT - 134, LOGICAL_WIDTH - 28, 120, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffd97d';
+  ctx.font = '700 14px Fredoka, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(
+    chain.hasSeenIntro
+      ? 'The Domino Protocol: one action, many consequences'
+      : 'Chain Log (press C to hide)',
+    30,
+    LOGICAL_HEIGHT - 108
+  );
+
+  ctx.fillStyle = '#eef6ea';
+  ctx.font = '500 13px monospace';
+  const text = ChainEngine.formatRun(run);
+  // Wrap long log lines across two lines if needed
+  if (text.length > 98) {
+    const split = text.lastIndexOf(' | ', 98);
+    const cut = split > 0 ? split : 98;
+    ctx.fillText(text.slice(0, cut), 30, LOGICAL_HEIGHT - 76);
+    ctx.fillText(text.slice(cut + 3), 30, LOGICAL_HEIGHT - 54);
+  } else {
+    ctx.fillText(text, 30, LOGICAL_HEIGHT - 76);
+  }
+  ctx.restore();
 }
 
 function drawModernHud(ctx, room, crossings, activeRules) {
@@ -616,8 +748,18 @@ function renderLightingPass(
   const ly = gravityScale < 0 ? player.y + player.h - 8 : player.y + 8;
   drawRadialGlow(ctx, lx, ly, 125, lanternColor, 0.32);
 
-  // Exit arch glow
-  drawRadialGlow(ctx, archCx, archCy, 95, '#8ef0c0', 0.24);
+  // Exit arch glow (stronger when unlocked)
+  if (room.archUnlocked) {
+    drawRadialGlow(ctx, archCx, archCy, 95, '#8ef0c0', 0.24);
+  }
+
+  // Lit shard glows
+  for (let i = 0; i < room.shards.length; i++) {
+    const sh = room.shards[i];
+    if (!sh.lit) continue;
+    const sCol = queryMapColumn(activeRules, sh.col, GRID_COLS);
+    drawRadialGlow(ctx, sCol * TILE_SIZE + 15, sh.row * TILE_SIZE + 15, 52, '#6ce5e8', 0.28);
+  }
 
   // Collectible ring glows
   for (let i = 0; i < room.rings.length; i++) {
@@ -627,22 +769,28 @@ function renderLightingPass(
     drawRadialGlow(ctx, rCol * TILE_SIZE + 15, r.row * TILE_SIZE + 15, 42, '#ffd166', 0.22);
   }
 
-  // 3. Vignette
-  if (theme.vignette > 0) {
+  // 3. Cached vignette (eliminates per-frame full-screen radial gradient)
+  if (theme.vignette > 0 && vignetteCanvas) {
+    if (cachedVignetteStrength !== theme.vignette) {
+      cachedVignetteStrength = theme.vignette;
+      const vctx = vignetteCanvas.getContext('2d');
+      vctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      const vig = vctx.createRadialGradient(
+        LOGICAL_WIDTH * 0.5,
+        LOGICAL_HEIGHT * 0.5,
+        LOGICAL_HEIGHT * 0.42,
+        LOGICAL_WIDTH * 0.5,
+        LOGICAL_HEIGHT * 0.5,
+        LOGICAL_WIDTH * 0.65
+      );
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(1, 'rgba(4, 10, 8, 1)');
+      vctx.globalAlpha = theme.vignette;
+      vctx.fillStyle = vig;
+      vctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    }
     ctx.globalCompositeOperation = 'source-over';
-    const vig = ctx.createRadialGradient(
-      LOGICAL_WIDTH * 0.5,
-      LOGICAL_HEIGHT * 0.5,
-      LOGICAL_HEIGHT * 0.42,
-      LOGICAL_WIDTH * 0.5,
-      LOGICAL_HEIGHT * 0.5,
-      LOGICAL_WIDTH * 0.65
-    );
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(4, 10, 8, 1)');
-    ctx.globalAlpha = theme.vignette;
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.drawImage(vignetteCanvas, 0, 0);
   }
 
   ctx.restore();

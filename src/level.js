@@ -117,6 +117,22 @@ export function validateLevel(level) {
     }
   }
 
+  // Validate drone and laser bounds
+  const drones = Array.isArray(level.drones) ? level.drones : [];
+  for (let i = 0; i < drones.length; i++) {
+    const d = drones[i];
+    if (d.x1 < 0 || d.x1 >= GRID_COLS || d.x2 < 0 || d.x2 >= GRID_COLS || d.y1 < 0 || d.y1 >= GRID_ROWS || d.y2 < 0 || d.y2 >= GRID_ROWS) {
+      errors.push(`Drone ${i} patrol coordinates out of bounds`);
+    }
+  }
+  const lasers = Array.isArray(level.lasers) ? level.lasers : [];
+  for (let i = 0; i < lasers.length; i++) {
+    const l = lasers[i];
+    if (l.col < 0 || l.col >= GRID_COLS || l.row < 0 || l.row >= GRID_ROWS) {
+      errors.push(`Laser ${i} coordinates out of bounds`);
+    }
+  }
+
   return { valid: errors.length === 0, errors };
 }
 
@@ -215,18 +231,20 @@ export function createRoom(data, debug = false) {
 
   const openEdges = new Set(data.openEdges || []);
 
-  const gates = (data.gates || []).map((g) => ({
+  const gates = (data.gates || []).map((g, idx) => ({
+    id: g.id ?? idx,
     button: g.button,
     tiles: g.tiles,
     open: false
   }));
 
-  const drones = (data.drones || []).map((d) => {
+  const drones = (data.drones || []).map((d, idx) => {
     const x1 = d.x1 * TILE_SIZE + TILE_SIZE * 0.5;
     const y1 = (d.y1 + 1) * TILE_SIZE - 16;
     const x2 = d.x2 * TILE_SIZE + TILE_SIZE * 0.5;
     const y2 = (d.y2 + 1) * TILE_SIZE - 16;
     return {
+      id: d.id ?? idx,
       x1,
       y1,
       x2,
@@ -234,17 +252,45 @@ export function createRoom(data, debug = false) {
       x: x1,
       y: y1,
       dir: 1,
-      speed: d.speed || 90
+      baseSpeed: d.speed || 90,
+      speed: d.speed || 90,
+      alert: false,
+      sleepTimer: 0
     };
   });
 
-  const lasers = (data.lasers || []).map((l) => ({
+  const lasers = (data.lasers || []).map((l, idx) => ({
+    id: l.id ?? idx,
     col: l.col,
     row: l.row,
     dir: l.dir || 'down',
     phaseOffset: l.phase || 0,
     timer: l.phase || 0,
-    on: true
+    on: true,
+    offTimer: 0,
+    forcedOnTimer: 0
+  }));
+
+  const shards = (data.shards || []).map((s, idx) => ({
+    id: s.id ?? idx,
+    col: s.col,
+    row: s.row,
+    lit: false
+  }));
+
+  const bridges = (data.bridges || []).map((b, idx) => ({
+    id: b.id ?? idx,
+    tiles: b.tiles || [],
+    active: false,
+    timer: 0
+  }));
+
+  const pillars = (data.pillars || []).map((p, idx) => ({
+    id: p.id ?? idx,
+    col: p.col,
+    row: p.row,
+    lit: false,
+    litAt: -1
   }));
 
   return {
@@ -262,6 +308,15 @@ export function createRoom(data, debug = false) {
     gates,
     drones,
     lasers,
+    shards,
+    bridges,
+    pillars,
+    chains: Array.isArray(data.chains) ? data.chains : [],
+    exitRequiresChain: Boolean(data.exitRequiresChain),
+    archUnlocked: !data.exitRequiresChain,
+    archTimer: data.archTimer ?? null,
+    archTimerRemaining: 0,
+    mainChainCompleted: false,
     timer: data.timer ?? null,
     moveLimit: data.moveLimit ?? null,
     lives: data.lives ?? null

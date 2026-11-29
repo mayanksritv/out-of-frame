@@ -1,5 +1,6 @@
 import { ASSET_MANIFEST, loadAssets } from './assets.js';
 import { AudioEngine } from './audio.js';
+import { ChainEngine, SYSTEMS } from './chain.js';
 import { IlaAnimator } from './ila.js';
 import { InputController } from './input.js';
 import { createRoom, getTileAt } from './level.js';
@@ -110,6 +111,17 @@ export class Game {
     this.ambientParticles = new AmbientParticleSystem();
     this.lanternTrail = new LanternTrail();
     this.shake = 0;
+    this.showChainLog = false;
+
+    this.chain = new ChainEngine({
+      getState: () => this._getChainStateProxy(),
+      executeAction: (link, run) => this._executeChainAction(link, run),
+      onChainComplete: (run) => {
+        if (run.systems.size >= 3) {
+          this.room.mainChainCompleted = true;
+        }
+      }
+    });
 
     this.levelIndex = 0;
     this.room = createRoom(LEVELS[this.levelIndex], true);
@@ -200,6 +212,9 @@ export class Game {
       this.returnState = GAME_STATES.MENU;
     }
     this.state = nextState;
+    if (nextState === GAME_STATES.PLAYING) {
+      this.accumulator = 0;
+    }
     const showTouch =
       nextState === GAME_STATES.PLAYING || nextState === GAME_STATES.TRANSITION;
     this.input.setTouchControlsVisible(showTouch);
@@ -245,6 +260,7 @@ export class Game {
     this.particles.clear();
     this.lanternTrail.clear();
     this.shake = 0;
+    this.chain.reset(this.room.chains);
     const isTouch =
       this.input.touchDetected ||
       window.matchMedia('(pointer: coarse)').matches ||
@@ -282,6 +298,13 @@ export class Game {
         }
       }
       return false;
+    }
+    for (let i = 0; i < this.room.bridges.length; i++) {
+      const b = this.room.bridges[i];
+      if (!b.active) continue;
+      for (let j = 0; j < b.tiles.length; j++) {
+        if (b.tiles[j][0] === tx && b.tiles[j][1] === ty) return true;
+      }
     }
     return queryTileSolid(this.activeRules, code);
   }
@@ -365,6 +388,22 @@ export class Game {
 
     if (this.input.consumeAction('debug')) {
       this.debug = !this.debug;
+    }
+    if (this.input.consumeAction('chainLog')) {
+      this.showChainLog = !this.showChainLog;
+    }
+    if (this.input.consumeAction('chainDebug')) {
+      const run = this.chain.lastRun;
+      if (run) {
+        console.log('[Domino Protocol]', {
+          chainId: run.chainId,
+          systems: Array.from(run.systems),
+          depth: run.depth,
+          steps: run.steps
+        });
+      } else {
+        console.log('[Domino Protocol] No chain run recorded yet.');
+      }
     }
     if (this.input.consumeAction('fullscreen')) {
       this.toggleFullscreen();
@@ -479,7 +518,9 @@ export class Game {
       this.particles.spawnDust(this.player.x + this.player.w * 0.5, dustY, gravityScale);
     }
 
-    const worldDt = dt * queryWorldTimeScale(this.activeRules);
+    const worldTimeScale = queryWorldTimeScale(this.activeRules);
+    const worldDt = dt * worldTimeScale;
+    this.chain.update(worldDt, dt, worldTimeScale);
     this._updateWorldEntities(worldDt);
 
     const crossedEdge = detectEdgeCrossing(this.player, this.room.openEdges);
@@ -492,7 +533,7 @@ export class Game {
   }
 
   _handleEdgeCrossing(edge) {
-    const { nextRules, toggledRule } = toggleRuleForEdge(
+    const { nextRules, toggledRule, turnedOn } = toggleRuleForEdge(
       this.activeRules,
       edge,
       this.room.maxActive,
@@ -517,12 +558,122 @@ export class Game {
     if (toggledRule) {
       this.audio.playRuleCrossing(toggledRule.id);
     }
+
+    const worldTimeScale = queryWorldTimeScale(this.activeRules);
+    this.chain.emit('EDGE_CROSS', edge, {
+      startLabel: `crossed ${edge.toUpperCase()} edge`,
+      system: SYSTEMS.PHYSICS,
+      worldTimeScale
+    });
+    if (toggledRule) {
+      this.chain.emit(turnedOn ? 'RULE_ON' : 'RULE_OFF', toggledRule.id, {
+        startLabel: `${toggledRule.id} ${turnedOn ? 'active' : 'off'}`,
+        system: SYSTEMS.PHYSICS,
+        worldTimeScale
+      });
+    }
+
     this.setState(GAME_STATES.TRANSITION);
+  }
+
+  _getChainStateProxy() {
+    const active = this.activeRules;
+    const room = this.room;
+    const elapsed = this.elapsed;
+    return {
+      hasRule: (id) => active.some((r) => r.id === id),
+      isGateOpen: (id) => Boolean(room.gates.find((g) => String(g.id) === String(id))?.open),
+      isDroneAlert: (id) => Boolean(room.drones.find((d) => String(d.id) === String(id))?.alert),
+      ringsCollected: room.rings.filter((r) => r.collected).length,
+      arePillarsLitWithin: (count, seconds) => {
+        const recent = room.pillars.filter((p) => p.lit && elapsed - p.litAt <= seconds);
+        return recent.length >= count;
+      }
+    };
+  }
+
+  _executeChainAction(link, run) {
+    const act = link.do || {};
+    const worldTimeScale = queryWorldTimeScale(this.activeRules);
+
+    if (act.action === 'lightShard') {
+      const sh = this.room.shards.find((s) => String(s.id) === String(act.target));
+      if (sh) {
+        sh.lit = true;
+        this.chain.emit('SHARD_LIT', sh.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'openGate') {
+      const g = this.room.gates.find((gt) => String(gt.id) === String(act.target));
+      if (g) {
+        g.open = true;
+        this.audio.playGate();
+        this.chain.emit('GATE_OPEN', g.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'closeGate') {
+      const g = this.room.gates.find((gt) => String(gt.id) === String(act.target));
+      if (g) {
+        g.open = false;
+        this.chain.emit('GATE_CLOSE', g.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'laserOff') {
+      const l = this.room.lasers.find((ls) => String(ls.id) === String(act.target));
+      if (l) {
+        l.on = false;
+        l.offTimer = act.duration || 6;
+        this.chain.emit('LASER_OFF', l.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'laserOn') {
+      const l = this.room.lasers.find((ls) => String(ls.id) === String(act.target));
+      if (l) {
+        l.on = true;
+        l.offTimer = 0;
+        l.forcedOnTimer = act.duration || 4;
+        this.chain.emit('LASER_ON', l.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'growBridge') {
+      const b = this.room.bridges.find((br) => String(br.id) === String(act.target));
+      if (b) {
+        b.active = true;
+        b.timer = act.duration || 0;
+        this.chain.emit('BRIDGE_GROWN', b.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'droneAlert') {
+      const d = this.room.drones.find((dr) => String(dr.id) === String(act.target));
+      if (d) {
+        d.alert = true;
+        d.speed = act.speed || d.baseSpeed * 1.45;
+        this.chain.emit('DRONE_ALERT', d.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'droneSleep') {
+      const d = this.room.drones.find((dr) => String(dr.id) === String(act.target));
+      if (d) {
+        d.alert = false;
+        d.sleepTimer = act.duration || 8;
+        this.chain.emit('DRONE_SLEEP', d.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'unlockArch') {
+      this.room.archUnlocked = true;
+      if (this.room.archTimer) {
+        this.room.archTimerRemaining = this.room.archTimer;
+      }
+      this.chain.emit('ARCH_UNLOCKED', 'exit', { parentRun: run, worldTimeScale });
+    } else if (act.action === 'lightPillar') {
+      const pl = this.room.pillars.find((p) => String(p.id) === String(act.target));
+      if (pl) {
+        pl.lit = true;
+        pl.litAt = this.elapsed;
+        this.chain.emit('PILLAR_LIT', pl.id, { parentRun: run, worldTimeScale });
+      }
+    }
   }
 
   _updateWorldEntities(worldDt) {
     for (let i = 0; i < this.room.drones.length; i++) {
       const d = this.room.drones[i];
+      if (d.sleepTimer > 0) {
+        d.sleepTimer = Math.max(0, d.sleepTimer - worldDt);
+        continue;
+      }
       const targetX = d.dir > 0 ? d.x2 : d.x1;
       const targetY = d.dir > 0 ? d.y2 : d.y1;
       const dx = targetX - d.x;
@@ -541,8 +692,42 @@ export class Game {
 
     for (let i = 0; i < this.room.lasers.length; i++) {
       const l = this.room.lasers[i];
+      if (l.offTimer > 0) {
+        l.offTimer = Math.max(0, l.offTimer - worldDt);
+        l.on = false;
+        continue;
+      }
+      if (l.forcedOnTimer > 0) {
+        l.forcedOnTimer = Math.max(0, l.forcedOnTimer - worldDt);
+        l.on = true;
+        continue;
+      }
+      const wasOn = l.on;
       l.timer = (l.timer + worldDt) % 2.4;
       l.on = l.timer < 1.2;
+      if (wasOn && !l.on) {
+        this.chain.emit('LASER_OFF', l.id, { worldTimeScale: queryWorldTimeScale(this.activeRules) });
+      } else if (!wasOn && l.on) {
+        this.chain.emit('LASER_ON', l.id, { worldTimeScale: queryWorldTimeScale(this.activeRules) });
+      }
+    }
+
+    for (let i = 0; i < this.room.bridges.length; i++) {
+      const b = this.room.bridges[i];
+      if (b.active && b.timer > 0) {
+        b.timer = Math.max(0, b.timer - worldDt);
+        if (b.timer === 0) {
+          b.active = false;
+          this.chain.emit('BRIDGE_WITHERED', b.id, { worldTimeScale: queryWorldTimeScale(this.activeRules) });
+        }
+      }
+    }
+
+    if (this.room.archUnlocked && this.room.archTimer && this.room.archTimerRemaining > 0) {
+      this.room.archTimerRemaining = Math.max(0, this.room.archTimerRemaining - worldDt);
+      if (this.room.archTimerRemaining === 0) {
+        this.room.archUnlocked = false;
+      }
     }
   }
 
@@ -560,6 +745,11 @@ export class Game {
           g.open = true;
           this.audio.playButton();
           this.audio.playGate();
+          this.chain.emit('BUTTON_PRESS', g.id, {
+            startLabel: `pressed button ${g.id}`,
+            system: SYSTEMS.STRUCTURE,
+            worldTimeScale: queryWorldTimeScale(this.activeRules)
+          });
         }
       }
     }
@@ -627,7 +817,7 @@ export class Game {
       ? this.room.exit.row * TILE_SIZE
       : (this.room.exit.row + 1) * TILE_SIZE - 72;
 
-    if (aabbOverlap(p.x, p.y, p.w, p.h, exX, exY, 48, 72)) {
+    if (this.room.archUnlocked && aabbOverlap(p.x, p.y, p.w, p.h, exX, exY, 48, 72)) {
       const result = recordLevelCompletion(
         this.save,
         this.room.id,
@@ -712,6 +902,8 @@ export class Game {
       celebrateProgress: this.celebrating
         ? 1 - Math.max(0, this.stateTimer / COMPLETE_CELEBRATE_DURATION)
         : 0,
+      chain: this.chain,
+      showChainLog: this.showChainLog,
       debug: this.debug
     });
 

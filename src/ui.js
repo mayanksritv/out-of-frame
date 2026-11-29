@@ -126,18 +126,30 @@ export class UIManager {
       game.setState('Settings');
     });
 
-    // Credits & Fullscreen pills
-    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 170, 392, 156, 44, 'Credits');
-    this.addButton(LOGICAL_WIDTH * 0.5 - 170, 392, 156, 44, () => {
-      game.playUiClick();
-      game.setState('Credits');
-    });
+    // Credits & Fullscreen pills (hide Fullscreen if unsupported, e.g. iOS Safari)
+    const canFullscreen =
+      typeof document !== 'undefined' &&
+      Boolean(document.fullscreenEnabled && document.documentElement?.requestFullscreen);
 
-    this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 + 14, 392, 156, 44, 'Fullscreen');
-    this.addButton(LOGICAL_WIDTH * 0.5 + 14, 392, 156, 44, () => {
-      game.playUiClick();
-      game.toggleFullscreen();
-    });
+    if (canFullscreen) {
+      this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 170, 392, 156, 44, 'Credits');
+      this.addButton(LOGICAL_WIDTH * 0.5 - 170, 392, 156, 44, () => {
+        game.playUiClick();
+        game.setState('Credits');
+      });
+
+      this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 + 14, 392, 156, 44, 'Fullscreen');
+      this.addButton(LOGICAL_WIDTH * 0.5 + 14, 392, 156, 44, () => {
+        game.playUiClick();
+        game.toggleFullscreen();
+      });
+    } else {
+      this.drawArchButton(ctx, LOGICAL_WIDTH * 0.5 - 78, 392, 156, 44, 'Credits');
+      this.addButton(LOGICAL_WIDTH * 0.5 - 78, 392, 156, 44, () => {
+        game.playUiClick();
+        game.setState('Credits');
+      });
+    }
 
     ctx.fillStyle = '#a9c7b5';
     ctx.font = '500 14px Fredoka, system-ui, sans-serif';

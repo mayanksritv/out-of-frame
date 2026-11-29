@@ -29,7 +29,9 @@ export class InputController {
       pause: false,
       mute: false,
       fullscreen: false,
-      debug: false
+      debug: false,
+      chainLog: false,
+      chainDebug: false
     };
 
     // Reusable output object (avoids per-frame allocation)
@@ -179,6 +181,8 @@ export class InputController {
       else if (e.code === 'Escape') this.actions.pause = true;
       else if (e.code === 'KeyM') this.actions.mute = true;
       else if (e.code === 'KeyF') this.actions.fullscreen = true;
+      else if (e.code === 'KeyC') this.actions.chainLog = true;
+      else if (e.code === 'KeyT') this.actions.chainDebug = true;
       else if (e.code === 'Backquote' || e.code === 'F3' || (e.code === 'KeyD' && e.shiftKey)) {
         this.actions.debug = true;
       }
@@ -204,6 +208,10 @@ export class InputController {
     const name = btn.dataset.btn;
     if (name === 'pause') {
       this.actions.pause = true;
+      return;
+    }
+    if (name === 'chain') {
+      this.actions.chainLog = true;
       return;
     }
 

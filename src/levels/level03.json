@@ -4,13 +4,45 @@
   "par": 1,
   "openEdges": ["left"],
   "maxActive": 1,
+  "exitRequiresChain": true,
   "drones": [],
-  "lasers": [],
+  "lasers": [
+    { "id": 0, "col": 23, "row": 1, "dir": "down", "phase": 0 }
+  ],
   "gates": [],
-  "hint": "Step off the left mist curtain to flip gravity and walk on the ceiling.",
+  "shards": [
+    { "id": "c1", "col": 25, "row": 2 }
+  ],
+  "chains": [
+    {
+      "id": "r3_shard",
+      "on": "EDGE_CROSS:left",
+      "after": 0.25,
+      "do": { "action": "lightShard", "target": "c1", "label": "ceiling shards lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r3_laser",
+      "on": "SHARD_LIT:c1",
+      "after": 0.35,
+      "do": { "action": "laserOff", "target": 0, "duration": 6, "label": "laser off for 6 s" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r3_arch",
+      "on": "LASER_OFF:0",
+      "after": 0.35,
+      "do": { "action": "unlockArch", "label": "arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Step off the left mist curtain to flip gravity, ignite the ceiling chain, and unlock the arch.",
   "tiles": [
     "################################",
-    "............................E...",
+    "............E.....^^...L........",
     "................................",
     "................................",
     "................................",

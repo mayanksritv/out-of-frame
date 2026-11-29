@@ -42,11 +42,11 @@ export class SceneryCache {
   }
 
   _drawWrappedImage(ctx, img, dx, dy, dw, dh, offsetX) {
-    let ox = offsetX % LOGICAL_WIDTH;
-    if (ox > 0) ox -= LOGICAL_WIDTH;
+    let ox = offsetX % dw;
+    if (ox > 0) ox -= dw;
     ctx.drawImage(img, dx + ox, dy, dw, dh);
     if (ox !== 0) {
-      ctx.drawImage(img, dx + ox + LOGICAL_WIDTH, dy, dw, dh);
+      ctx.drawImage(img, dx + ox + dw, dy, dw, dh);
     }
   }
 
@@ -63,7 +63,7 @@ export class SceneryCache {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    // 2. Far image (with theme offset & mirror)
+    // 2. Far image (fit full canvas without cropping or seams)
     const img = this._resolveImage(theme.farImage, 'bg/far');
     const flip = Boolean(theme.mirrorFar) !== Boolean(worldMirrored);
     ctx.save();
@@ -72,17 +72,14 @@ export class SceneryCache {
       ctx.scale(-1, 1);
     }
     if (img) {
-      const scale = Math.max(LOGICAL_WIDTH / img.naturalWidth, LOGICAL_HEIGHT / img.naturalHeight);
-      const dw = img.naturalWidth * scale;
-      const dh = img.naturalHeight * scale;
-      ctx.globalAlpha = 0.78;
+      ctx.globalAlpha = 0.82;
       this._drawWrappedImage(
         ctx,
         img,
-        (LOGICAL_WIDTH - dw) * 0.5,
-        (LOGICAL_HEIGHT - dh) * 0.5,
-        dw,
-        dh,
+        0,
+        0,
+        LOGICAL_WIDTH,
+        LOGICAL_HEIGHT,
         theme.offsetFar || 0
       );
     } else {
@@ -145,9 +142,9 @@ export class SceneryCache {
     if (img) {
       const dw = LOGICAL_WIDTH;
       const dh = isNear
-        ? img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth)
-        : Math.max(LOGICAL_HEIGHT, img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth));
-      const dy = isNear ? LOGICAL_HEIGHT - Math.min(LOGICAL_HEIGHT * 0.55, dh) : (LOGICAL_HEIGHT - dh) * 0.5;
+        ? Math.min(LOGICAL_HEIGHT, img.naturalHeight * (LOGICAL_WIDTH / img.naturalWidth))
+        : LOGICAL_HEIGHT;
+      const dy = isNear ? LOGICAL_HEIGHT - dh : 0;
       this._drawWrappedImage(ctx, img, 0, dy, dw, dh, offset);
     } else {
       drawAsset(ctx, fallbackKey, 0, isNear ? LOGICAL_HEIGHT - 180 : 0, LOGICAL_WIDTH, isNear ? 180 : LOGICAL_HEIGHT);
