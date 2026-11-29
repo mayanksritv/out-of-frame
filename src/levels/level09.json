@@ -4,10 +4,43 @@
   "par": 1,
   "openEdges": ["bottom"],
   "maxActive": 1,
-  "drones": [],
+  "exitRequiresChain": true,
+  "drones": [
+    { "id": 0, "x1": 13, "y1": 16, "x2": 22, "y2": 16, "speed": 95 }
+  ],
   "lasers": [],
   "gates": [],
-  "hint": "Drop through the bottom mist curtain to turn phase walls passable.",
+  "shards": [
+    { "id": "s1", "col": 27, "row": 14 }
+  ],
+  "chains": [
+    {
+      "id": "r9_rings",
+      "on": "EDGE_CROSS:bottom",
+      "when": { "ruleActive": "moonroot" },
+      "after": 0.25,
+      "do": { "action": "revealRings", "target": "path", "label": "roots glow & reveal ring path" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r9_lantern",
+      "on": "RING_PATH_REVEALED:path",
+      "after": 0.3,
+      "do": { "action": "lightShard", "target": "s1", "label": "lantern shard ignites" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r9_arch",
+      "on": "SHARD_LIT:s1",
+      "after": 0.3,
+      "do": { "action": "unlockArch", "label": "exit arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Drop through the bottom mist curtain to phase through S and ignite the exit chain.",
   "tiles": [
     "################################",
     "#..............................#",
@@ -23,9 +56,9 @@
     "#..............................#",
     "#..............................#",
     "#........................S.....#",
+    "#.........R...R...R......S.....#",
     "#........................S.....#",
-    "#........................S.....#",
-    "#..P.....................S..E..#",
+    "#..P.........D...........S..E..#",
     "#########..#####################"
   ]
 }

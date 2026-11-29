@@ -4,12 +4,16 @@
   "par": 4,
   "openEdges": ["left", "right", "top", "bottom"],
   "maxActive": 2,
-  "drones": [],
+  "exitRequiresChain": true,
+  "drones": [
+    { "id": 0, "x1": 14, "y1": 16, "x2": 21, "y2": 16, "speed": 110 }
+  ],
   "lasers": [
-    { "col": 22, "row": 12, "dir": "down", "phase": 0 }
+    { "id": 0, "col": 22, "row": 12, "dir": "down", "phase": 0 }
   ],
   "gates": [
     {
+      "id": 0,
       "button": [18, 1],
       "tiles": [
         [24, 14],
@@ -18,7 +22,99 @@
       ]
     }
   ],
-  "hint": "Combine Moonroot and Gravity to reach the ceiling button, then Mirror and flip back to enter the gate.",
+  "bridges": [
+    {
+      "id": "b0",
+      "tiles": [
+        [8, 17],
+        [9, 17],
+        [10, 17],
+        [11, 17]
+      ]
+    }
+  ],
+  "pillars": [
+    { "id": "p_gravity", "col": 5, "row": 15 },
+    { "id": "p_mirror", "col": 7, "row": 15 },
+    { "id": "p_slow", "col": 9, "row": 15 },
+    { "id": "p_moonroot", "col": 11, "row": 15 }
+  ],
+  "chains": [
+    {
+      "id": "r12_pg",
+      "on": "RULE_ON:gravity",
+      "after": 0.25,
+      "do": { "action": "lightPillar", "target": "p_gravity", "label": "gravity pillar lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r12_pm",
+      "on": "RULE_ON:mirror",
+      "after": 0.25,
+      "do": { "action": "lightPillar", "target": "p_mirror", "label": "mirror pillar lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r12_ps",
+      "on": "RULE_ON:slow",
+      "after": 0.25,
+      "do": { "action": "lightPillar", "target": "p_slow", "label": "slow pillar lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r12_pn",
+      "on": "RULE_ON:moonroot",
+      "after": 0.25,
+      "do": { "action": "lightPillar", "target": "p_moonroot", "label": "moonroot pillar lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r12_gate",
+      "on": "PILLAR_LIT",
+      "when": { "pillarsLitWithin": { "count": 3, "seconds": 10 } },
+      "after": 0.25,
+      "do": { "action": "openGate", "target": 0, "label": "3 pillars lit: final gate opens" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r12_laser",
+      "on": "GATE_OPEN:0",
+      "after": 0.3,
+      "do": { "action": "laserOff", "target": 0, "duration": 10, "label": "laser shuts down" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r12_bridge",
+      "on": "LASER_OFF:0",
+      "after": 0.3,
+      "do": { "action": "growBridge", "target": "b0", "duration": 10, "label": "finale bridge grows" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r12_sleep",
+      "on": "BRIDGE_GROWN:b0",
+      "after": 0.25,
+      "do": { "action": "droneSleep", "target": 0, "duration": 10, "label": "beetles put to sleep" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r12_arch",
+      "on": "DRONE_SLEEP:0",
+      "after": 0.25,
+      "do": { "action": "unlockArch", "label": "final arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Light any 3 of the 4 rule pillars within 10 s to trigger the final Domino cascade!",
   "tiles": [
     "##############..################",
     "..S...............B.....#.......",
@@ -36,7 +132,7 @@
     "..S.........#...........#.......",
     "..S.........#...........T.......",
     "..S.........#........E..T.......",
-    "..S.P.......#...........T.......",
+    "..S.P.......#.D.........T.......",
     "########GGGG####################"
   ]
 }

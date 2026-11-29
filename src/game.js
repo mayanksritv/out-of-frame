@@ -689,6 +689,8 @@ export class Game {
         pl.litAt = this.elapsed;
         this.chain.emit('PILLAR_LIT', pl.id, { parentRun: run, worldTimeScale });
       }
+    } else if (act.action === 'revealRings') {
+      this.chain.emit('RING_PATH_REVEALED', act.target || 'all', { parentRun: run, worldTimeScale });
     }
   }
 
@@ -712,6 +714,26 @@ export class Game {
       } else if (dist > 0) {
         d.x += (dx / dist) * step;
         d.y += (dy / dist) * step;
+      }
+
+      // Systemic AI event: a drone touching an unlit shard lights it
+      for (let s = 0; s < this.room.shards.length; s++) {
+        const sh = this.room.shards[s];
+        if (sh.lit) continue;
+        const sx = sh.col * TILE_SIZE + 15;
+        const sy = sh.row * TILE_SIZE + 15;
+        if (aabbOverlap(d.x - 16, d.y - 12, 32, 24, sx - 10, sy - 12, 20, 24)) {
+          sh.lit = true;
+          this.particles.spawnExitSwirl(
+            queryMapColumn(this.activeRules, sh.col, GRID_COLS) * TILE_SIZE + 15,
+            sy
+          );
+          this.chain.emit('SHARD_LIT', sh.id, {
+            startLabel: `beetle lit shard ${sh.id}`,
+            system: SYSTEMS.HAZARDS,
+            worldTimeScale: queryWorldTimeScale(this.activeRules)
+          });
+        }
       }
     }
 

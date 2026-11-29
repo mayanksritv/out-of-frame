@@ -4,14 +4,54 @@
   "par": 2,
   "openEdges": ["top", "right"],
   "maxActive": 1,
+  "exitRequiresChain": true,
   "drones": [
-    { "x1": 14, "y1": 16, "x2": 24, "y2": 16, "speed": 150 }
+    { "id": 0, "x1": 14, "y1": 16, "x2": 22, "y2": 16, "speed": 150 }
   ],
   "lasers": [
-    { "col": 19, "row": 12, "dir": "down", "phase": 0 }
+    { "id": 0, "col": 23, "row": 12, "dir": "down", "phase": 0 }
   ],
   "gates": [],
-  "hint": "Slow time through the top edge to pass the fast beetle and laser, then cross right.",
+  "shards": [
+    { "id": "s1", "col": 18, "row": 16 }
+  ],
+  "bridges": [
+    {
+      "id": "b0",
+      "tiles": [
+        [24, 16],
+        [25, 16],
+        [26, 16]
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "r8_laser",
+      "on": "SHARD_LIT:s1",
+      "after": 0.25,
+      "do": { "action": "laserOff", "target": 0, "duration": 6, "label": "shard shuts down laser" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r8_bridge",
+      "on": "LASER_OFF:0",
+      "after": 0.3,
+      "do": { "action": "growBridge", "target": "b0", "duration": 8, "label": "vine bridge grows (8 s)" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r8_arch",
+      "on": "BRIDGE_GROWN:b0",
+      "after": 0.25,
+      "do": { "action": "unlockArch", "label": "arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Slow time via the top edge; as the beetle touches the floor shard, the laser shuts off and the bridge grows.",
   "tiles": [
     "###..###########################",
     "#..............................#",
@@ -25,11 +65,11 @@
     "#..............................#",
     "#..###.........................#",
     "#...........####################",
-    "#.....###...#......L...........#",
+    "#.....###...#..........L.......#",
     "#...........#..................#",
     "#..###......#..................#",
     "#...........#..................#",
-    "#P............D.............E...",
+    "#P............D.........^^^.E...",
     "################################"
   ]
 }

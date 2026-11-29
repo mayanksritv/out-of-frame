@@ -4,12 +4,53 @@
   "par": 3,
   "openEdges": ["left", "bottom"],
   "maxActive": 2,
+  "exitRequiresChain": true,
   "drones": [],
-  "lasers": [],
-  "gates": [],
-  "hint": "Drop through the ghost roots first, then flip gravity left twice to pass the ceiling phase wall.",
+  "lasers": [
+    { "id": 0, "col": 22, "row": 9, "dir": "down", "phase": 0 }
+  ],
+  "gates": [
+    {
+      "id": 0,
+      "button": [26, 1],
+      "tiles": [
+        [23, 14],
+        [23, 15],
+        [23, 16]
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "r11_gate",
+      "on": "EDGE_CROSS:left",
+      "when": { "ruleActive": "moonroot" },
+      "after": 0.25,
+      "do": { "action": "openGate", "target": 0, "label": "ceiling resonance opens gate" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r11_laser",
+      "on": "GATE_OPEN:0",
+      "after": 0.3,
+      "do": { "action": "laserOff", "target": 0, "duration": 10, "label": "laser off for 10 s" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r11_arch",
+      "on": "LASER_OFF:0",
+      "after": 0.3,
+      "do": { "action": "unlockArch", "label": "arch charged & unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Keep Moonroot and Gravity active together to resonate the ceiling gate and charge the arch.",
   "tiles": [
     "################################",
+    "....................S.....B.....",
     "....................S...........",
     "....................S...........",
     "....................S...........",
@@ -17,15 +58,14 @@
     "....................S...........",
     "....................S...........",
     "....................S...........",
-    "....................S...........",
+    "................#.....L.........",
     "................#...............",
     "................#...............",
     "................#...............",
     "................#...............",
-    "................#...............",
-    "................#...............",
-    "................#........E......",
-    "....P...........#...............",
+    "................#......T........",
+    "................#......T.E......",
+    "....P...........#......T........",
     "########GGGG####################"
   ]
 }

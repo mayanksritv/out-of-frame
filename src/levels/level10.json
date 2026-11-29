@@ -4,13 +4,76 @@
   "par": 2,
   "openEdges": ["bottom", "left"],
   "maxActive": 1,
+  "exitRequiresChain": true,
   "drones": [],
-  "lasers": [],
-  "gates": [],
-  "hint": "Drop through the ghost roots to solidify the bridge, pass the phase wall, and flip left.",
+  "lasers": [
+    { "id": 0, "col": 24, "row": 1, "dir": "down", "phase": 0 }
+  ],
+  "gates": [
+    {
+      "id": 0,
+      "button": [12, 16],
+      "tiles": [
+        [20, 1],
+        [20, 2],
+        [20, 3]
+      ]
+    }
+  ],
+  "bridges": [
+    {
+      "id": "b0",
+      "tiles": [
+        [8, 17],
+        [9, 17],
+        [10, 17],
+        [11, 17],
+        [12, 17],
+        [13, 17]
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "r10_bridge",
+      "on": "EDGE_CROSS:bottom",
+      "when": { "ruleActive": "moonroot" },
+      "after": 0.25,
+      "do": { "action": "growBridge", "target": "b0", "duration": 5, "label": "ghost bridge forms (5 s)" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r10_gate",
+      "on": "BRIDGE_GROWN:b0",
+      "after": 0.3,
+      "do": { "action": "openGate", "target": 0, "label": "ceiling gate opens" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r10_laser",
+      "on": "GATE_OPEN:0",
+      "after": 0.3,
+      "do": { "action": "laserOff", "target": 0, "duration": 8, "label": "laser off for 8 s" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r10_arch",
+      "on": "LASER_OFF:0",
+      "after": 0.25,
+      "do": { "action": "unlockArch", "label": "arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Drop through the ghost roots (5 s bridge), pass the phase wall, and flip left to reach the ceiling exit.",
   "tiles": [
     "################################",
-    "..S........................E....",
+    "..S.................T...L..E....",
+    "..S.................T...........",
+    "..S.................T...........",
     "..S.............................",
     "..S.............................",
     "..S.............................",
@@ -23,9 +86,7 @@
     "..S.............................",
     "..S.............................",
     "..S.............................",
-    "..S.............................",
-    "..S.............................",
-    "..S.............P...............",
+    "..S.........B...P...............",
     "########GGGGGG##################"
   ]
 }

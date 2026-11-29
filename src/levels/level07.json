@@ -4,13 +4,66 @@
   "par": 1,
   "openEdges": ["top"],
   "maxActive": 1,
-  "drones": [],
-  "lasers": [
-    { "col": 13, "row": 13, "dir": "down", "phase": 0 },
-    { "col": 25, "row": 13, "dir": "down", "phase": 0 }
+  "exitRequiresChain": true,
+  "drones": [
+    { "id": 0, "x1": 14, "y1": 16, "x2": 24, "y2": 16, "speed": 100 }
   ],
-  "gates": [],
-  "hint": "Climb the left steps and jump through the top mist to slow time.",
+  "lasers": [
+    { "id": 0, "col": 14, "row": 13, "dir": "down", "phase": 0 },
+    { "id": 1, "col": 19, "row": 13, "dir": "down", "phase": 0 },
+    { "id": 2, "col": 24, "row": 13, "dir": "down", "phase": 0 }
+  ],
+  "gates": [
+    {
+      "id": 0,
+      "button": [2, 16],
+      "tiles": [
+        [26, 14],
+        [26, 15],
+        [26, 16]
+      ]
+    }
+  ],
+  "shards": [
+    { "id": "s1", "col": 25, "row": 14 }
+  ],
+  "chains": [
+    {
+      "id": "r7_laser",
+      "on": "EDGE_CROSS:top",
+      "when": { "ruleActive": "slow" },
+      "after": 0.25,
+      "do": { "action": "laserOff", "target": 0, "duration": 6, "label": "laser 1 shifts to safe window" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r7_shard",
+      "on": "LASER_OFF:0",
+      "when": { "ruleActive": "slow" },
+      "after": 0.3,
+      "do": { "action": "lightShard", "target": "s1", "label": "wall shard reveals path" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r7_gate",
+      "on": "SHARD_LIT:s1",
+      "after": 0.3,
+      "do": { "action": "openGate", "target": 0, "label": "exit gate opens" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r7_arch",
+      "on": "GATE_OPEN:0",
+      "after": 0.25,
+      "do": { "action": "unlockArch", "label": "arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Climb the left steps through the top mist to slow time, shift the lasers, and open the gate.",
   "tiles": [
     "###..###########################",
     "#..............................#",
@@ -25,10 +78,10 @@
     "#..###.........................#",
     "#..............................#",
     "#.....###...####################",
-    "#............L...........L.....#",
-    "#..###.........................#",
-    "#..............................#",
-    "#P..........................E..#",
+    "#.............L....L....L.#....#",
+    "#..###....................T....#",
+    "#.........................T....#",
+    "#PB...........D...........T.E..#",
     "################################"
   ]
 }
