@@ -34,8 +34,11 @@ export function createDefaultSave() {
     selectedLantern: 'gold',
     settings: {
       masterVolume: 0.9,
+      musicVolume: 0.8,
+      sfxVolume: 0.9,
       mute: false,
       reducedMotion: false,
+      qualityMode: 'auto',
       touchSize: 1,
       touchOpacity: 0.75,
       leftHanded: false

@@ -415,8 +415,9 @@ export class AmbientParticleSystem {
     }
   }
 
-  draw(ctx, elapsed) {
-    if (this.activeCount === 0) return;
+  draw(ctx, elapsed, particleScale = 1) {
+    const count = Math.max(0, Math.round(this.activeCount * particleScale));
+    if (count === 0) return;
     const t = this.type;
     ctx.save();
 
@@ -425,7 +426,7 @@ export class AmbientParticleSystem {
     }
 
     ctx.fillStyle = this.color;
-    for (let i = 0; i < this.activeCount; i++) {
+    for (let i = 0; i < count; i++) {
       const px = this.x[i];
       const py = this.y[i];
       const sz = this.size[i];

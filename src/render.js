@@ -181,6 +181,9 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     ambientParticles = null,
     lanternTrail = null,
     reducedMotion = false,
+    particleScale = 1,
+    raysEnabled = true,
+    simpleMist = false,
     shake = 0,
     introTimer = 0,
     celebrateProgress = 0,
@@ -217,13 +220,13 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   }
 
   // Slow diagonal light rays (behind tiles/props)
-  if (theme.rays) {
+  if (theme.rays && raysEnabled) {
     drawLightRays(ctx, theme, elapsed, reducedMotion);
   }
 
   // Ambient theme particles
   if (ambientParticles) {
-    ambientParticles.draw(ctx, elapsed);
+    ambientParticles.draw(ctx, elapsed, particleScale);
   }
 
   // Cached static solid tiles (#)
@@ -438,7 +441,7 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   }
 
   // Open edge mist curtains
-  drawEdgeCurtains(ctx, room, elapsed);
+  drawEdgeCurtains(ctx, room, elapsed, simpleMist);
 
   // Glowing vine link-lines & travelling chain pulses
   if (chain && room.chains.length > 0) {
@@ -934,24 +937,26 @@ function renderLightingPass(
   ctx.restore();
 }
 
-function drawEdgeCurtains(ctx, room, elapsed) {
+function drawEdgeCurtains(ctx, room, elapsed, simpleMist = false) {
   const pulse = 0.65 + 0.35 * Math.sin(elapsed * 4.5);
 
   const drawCurtain = (edge, x1, y1, x2, y2, gx, gy, gw, gh) => {
     const rule = getRuleForEdge(edge);
     if (!rule) return;
     ctx.save();
-    const grad = ctx.createLinearGradient(
-      edge === 'left' ? 0 : edge === 'right' ? LOGICAL_WIDTH : 0,
-      edge === 'top' ? 0 : edge === 'bottom' ? LOGICAL_HEIGHT : 0,
-      edge === 'left' ? 28 : edge === 'right' ? LOGICAL_WIDTH - 28 : 0,
-      edge === 'top' ? 28 : edge === 'bottom' ? LOGICAL_HEIGHT - 28 : 0
-    );
-    grad.addColorStop(0, rule.tint);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.28 * pulse;
-    ctx.fillStyle = grad;
-    ctx.fillRect(gx, gy, gw, gh);
+    if (!simpleMist) {
+      const grad = ctx.createLinearGradient(
+        edge === 'left' ? 0 : edge === 'right' ? LOGICAL_WIDTH : 0,
+        edge === 'top' ? 0 : edge === 'bottom' ? LOGICAL_HEIGHT : 0,
+        edge === 'left' ? 28 : edge === 'right' ? LOGICAL_WIDTH - 28 : 0,
+        edge === 'top' ? 28 : edge === 'bottom' ? LOGICAL_HEIGHT - 28 : 0
+      );
+      grad.addColorStop(0, rule.tint);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.28 * pulse;
+      ctx.fillStyle = grad;
+      ctx.fillRect(gx, gy, gw, gh);
+    }
 
     ctx.globalAlpha = 0.9;
     ctx.strokeStyle = rule.tint;

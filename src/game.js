@@ -1,3 +1,4 @@
+import { AdaptiveQuality, AnimationManager } from './anim.js';
 import { ASSET_MANIFEST, loadAssets } from './assets.js';
 import { AudioEngine } from './audio.js';
 import { ChainEngine, SYSTEMS } from './chain.js';
@@ -110,8 +111,12 @@ export class Game {
     this.particles = new ParticlePool();
     this.ambientParticles = new AmbientParticleSystem();
     this.lanternTrail = new LanternTrail();
+    this.anim = new AnimationManager();
+    this.quality = new AdaptiveQuality(this.save.settings.qualityMode || 'auto');
     this.shake = 0;
     this.showChainLog = false;
+    this.failedAssets = 0;
+    this.loadTipIndex = 0;
 
     this.chain = new ChainEngine({
       getState: () => this._getChainStateProxy(),
@@ -188,13 +193,27 @@ export class Game {
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this._onFrame);
 
-    loadAssets((loaded, total) => {
+    loadAssets((loaded, total, failed) => {
       this.loadedCount = loaded;
       this.totalCount = total;
+      this.failedAssets = failed || 0;
       this.loadProgress = total > 0 ? loaded / total : 1;
-    }).then(() => {
+    }).then((res) => {
+      this.failedAssets = res?.failed || 0;
       if (this.state === GAME_STATES.LOADING) {
-        this.setState(GAME_STATES.MENU);
+        if (this.failedAssets > 0) {
+          // Brief friendly fallback notice before entering menu
+          this.anim.tween({
+            from: 0,
+            to: 1,
+            duration: 1.8,
+            onDone: () => {
+              if (this.state === GAME_STATES.LOADING) this.setState(GAME_STATES.MENU);
+            }
+          });
+        } else {
+          this.setState(GAME_STATES.MENU);
+        }
       }
     });
   }
@@ -441,6 +460,7 @@ export class Game {
     }
 
     if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED) {
+      this.quality.recordFrame(frameDt);
       this.accumulator += frameDt;
       while (this.accumulator >= FIXED_DT) {
         this._fixedUpdate(FIXED_DT);
@@ -453,6 +473,7 @@ export class Game {
 
   _fixedUpdate(dt) {
     this.elapsed += dt;
+    this.anim.update(dt);
 
     if (
       this.state !== GAME_STATES.PLAYING &&
@@ -945,6 +966,9 @@ export class Game {
       ambientParticles: this.ambientParticles,
       lanternTrail: this.lanternTrail,
       reducedMotion: this.save.settings.reducedMotion,
+      particleScale: this.quality.particleScale,
+      raysEnabled: this.quality.raysEnabled,
+      simpleMist: this.quality.simpleMist,
       shake: this.shake,
       introTimer: this.introTimer,
       celebrateProgress: this.celebrating
@@ -963,50 +987,71 @@ export class Game {
   }
 
   _renderLoading(ctx) {
-    ctx.fillStyle = '#0f2019';
+    ctx.fillStyle = '#0b1812';
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
     const cx = LOGICAL_WIDTH * 0.5;
     const cy = LOGICAL_HEIGHT * 0.5;
 
-    const pulse = 0.85 + 0.15 * Math.sin(this.elapsed * 5);
-    ctx.fillStyle = `rgba(255, 217, 125, ${0.18 * pulse})`;
+    // Progress lantern silhouette + warm fill
+    const pulse = 0.88 + 0.12 * Math.sin(this.elapsed * 4.5);
+    const glowR = (30 + 36 * this.loadProgress) * pulse;
+    const glow = ctx.createRadialGradient(cx, cy - 66, 4, cx, cy - 66, glowR);
+    glow.addColorStop(0, 'rgba(255, 224, 130, 0.55)');
+    glow.addColorStop(1, 'rgba(255, 224, 130, 0)');
+    ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(cx, cy - 58, 42 * pulse, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 66, glowR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#ffd97d';
+    // Lantern glass body
+    ctx.save();
+    ctx.strokeStyle = '#ffd97d';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(cx, cy - 58, 12, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.roundRect(cx - 14, cy - 86, 28, 36, 7);
+    ctx.stroke();
+    ctx.clip();
+    const fillH = 36 * this.loadProgress;
+    ctx.fillStyle = '#ffd97d';
+    ctx.fillRect(cx - 14, cy - 50 - fillH, 28, fillH);
+    ctx.restore();
 
     ctx.fillStyle = '#eef6ea';
-    ctx.font = '700 28px Fredoka, system-ui, sans-serif';
+    ctx.font = '700 30px Fredoka, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Out of Frame', cx, cy - 4);
+    ctx.fillText('Out of Frame', cx, cy - 8);
 
     const barW = 320;
-    const barH = 16;
+    const barH = 14;
     const barX = cx - barW * 0.5;
-    const barY = cy + 24;
+    const barY = cy + 20;
 
-    ctx.fillStyle = '#1b3528';
+    ctx.fillStyle = '#183024';
     ctx.beginPath();
-    ctx.roundRect(barX, barY, barW, barH, 8);
+    ctx.roundRect(barX, barY, barW, barH, 7);
     ctx.fill();
 
     ctx.fillStyle = '#7ce0b5';
     const fillW = Math.max(barH, barW * this.loadProgress);
     ctx.beginPath();
-    ctx.roundRect(barX, barY, fillW, barH, 8);
+    ctx.roundRect(barX, barY, fillW, barH, 7);
     ctx.fill();
 
-    ctx.fillStyle = '#a9c7b5';
+    const tips = [
+      'Walk off an open edge to reshape the forest’s rules.',
+      'One action can spark a chain reaction across the room.',
+      'Press C (or tap ⚡) anytime to view the Domino Protocol log.',
+      'Mist Hollow (top edge) slows lasers, beetles, and chain timers.'
+    ];
+    const tipIdx = Math.floor(this.elapsed / 2.6) % tips.length;
+
+    ctx.fillStyle = this.failedAssets > 0 ? '#ffd166' : '#a9c7b5';
     ctx.font = '500 14px Fredoka, system-ui, sans-serif';
-    ctx.fillText(
-      `Loading forest... ${Math.round(this.loadProgress * 100)}%`,
-      cx,
-      barY + 38
-    );
+    const statusText =
+      this.failedAssets > 0
+        ? `Using vector fallbacks for ${this.failedAssets} missing image(s)...`
+        : `${tips[tipIdx]}  (${Math.round(this.loadProgress * 100)}%)`;
+    ctx.fillText(statusText, cx, barY + 38);
   }
 }

@@ -79,13 +79,14 @@ export function loadAssets(onProgress) {
   const entries = Object.entries(ASSET_MANIFEST);
   const total = entries.length;
   let loaded = 0;
+  let failed = 0;
 
   if (total === 0) {
-    if (onProgress) onProgress(1, 1);
-    return Promise.resolve();
+    if (onProgress) onProgress(1, 1, 0);
+    return Promise.resolve({ loaded: 0, failed: 0, total: 0 });
   }
 
-  if (onProgress) onProgress(0, total);
+  if (onProgress) onProgress(0, total, 0);
 
   const promises = entries.map(
     ([key, src]) =>
@@ -95,20 +96,21 @@ export function loadAssets(onProgress) {
         img.onload = () => {
           imageCache.set(key, img);
           loaded += 1;
-          if (onProgress) onProgress(loaded, total);
+          if (onProgress) onProgress(loaded, total, failed);
           resolve();
         };
         img.onerror = () => {
           imageCache.set(key, null);
           loaded += 1;
-          if (onProgress) onProgress(loaded, total);
+          failed += 1;
+          if (onProgress) onProgress(loaded, total, failed);
           resolve();
         };
         img.src = src;
       })
   );
 
-  return Promise.all(promises).then(() => undefined);
+  return Promise.all(promises).then(() => ({ loaded, failed, total }));
 }
 
 /**
