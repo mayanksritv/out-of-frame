@@ -132,6 +132,57 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     }
   }
 
+  // Lasers (post 24x60 + beam)
+  for (let i = 0; i < room.lasers.length; i++) {
+    const l = room.lasers[i];
+    const lCol = queryMapColumn(activeRules, l.col, GRID_COLS);
+    const lx = lCol * TILE_SIZE + 3;
+    const ly = l.row * TILE_SIZE;
+
+    // Beam extends downward until solid tile
+    let endRow = l.row + 1;
+    while (endRow < GRID_ROWS) {
+      const code = room.tiles[endRow][l.col];
+      if (queryTileSolid(activeRules, code)) break;
+      endRow += 1;
+    }
+
+    const beamX = lCol * TILE_SIZE + TILE_SIZE * 0.5;
+    const beamY1 = ly + 22;
+    const beamY2 = endRow * TILE_SIZE;
+
+    if (l.on) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 90, 95, 0.35)';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.moveTo(beamX, beamY1);
+      ctx.lineTo(beamX, beamY2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ff6b6b';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(beamX, beamY1);
+      ctx.lineTo(beamX, beamY2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (l.timer > 2.0) {
+      // Subtle pre-fire telegraph
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 107, 107, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(beamX, beamY1);
+      ctx.lineTo(beamX, beamY2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawAsset(ctx, 'props/laser', lx, ly - 15, 24, 60);
+  }
+
   // Drones (beetle ~40x32)
   for (let i = 0; i < room.drones.length; i++) {
     const d = room.drones[i];

@@ -9,14 +9,18 @@ function loadLevelJson(filename) {
   return JSON.parse(fs.readFileSync(fullPath, 'utf8'));
 }
 
-test('levels 01 through 06 pass validation', () => {
+test('levels 01 through 10 pass validation', () => {
   for (const file of [
     'level01.json',
     'level02.json',
     'level03.json',
     'level04.json',
     'level05.json',
-    'level06.json'
+    'level06.json',
+    'level07.json',
+    'level08.json',
+    'level09.json',
+    'level10.json'
   ]) {
     const level = loadLevelJson(file);
     const res = validateLevel(level);

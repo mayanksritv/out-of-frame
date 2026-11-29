@@ -8,10 +8,15 @@ import level03 from './levels/level03.json' with { type: 'json' };
 import level04 from './levels/level04.json' with { type: 'json' };
 import level05 from './levels/level05.json' with { type: 'json' };
 import level06 from './levels/level06.json' with { type: 'json' };
+import level07 from './levels/level07.json' with { type: 'json' };
+import level08 from './levels/level08.json' with { type: 'json' };
+import level09 from './levels/level09.json' with { type: 'json' };
+import level10 from './levels/level10.json' with { type: 'json' };
 import {
   aabbOverlap,
   createPlayerState,
   GRID_COLS,
+  GRID_ROWS,
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
   stepPlayer,
@@ -37,7 +42,7 @@ const COMPLETE_DURATION = 0.85;
 const CROSSING_FLASH_DURATION = 0.25;
 const CROSSING_FREEZE_DURATION = 0.12;
 
-const LEVELS = [level01, level02, level03, level04, level05, level06];
+const LEVELS = [level01, level02, level03, level04, level05, level06, level07, level08, level09, level10];
 
 export const GAME_STATES = {
   LOADING: 'Loading',
@@ -353,6 +358,12 @@ export class Game {
         d.y += (dy / dist) * step;
       }
     }
+
+    for (let i = 0; i < this.room.lasers.length; i++) {
+      const l = this.room.lasers[i];
+      l.timer = (l.timer + worldDt) % 2.4;
+      l.on = l.timer < 1.2;
+    }
   }
 
   _checkInteractions() {
@@ -386,6 +397,26 @@ export class Game {
       const d = this.room.drones[i];
       const dx = queryMapX(this.activeRules, d.x);
       if (aabbOverlap(p.x, p.y, p.w, p.h, dx - 16, d.y - 12, 32, 24)) {
+        this._triggerDeath();
+        return;
+      }
+    }
+
+    // Lasers (active beam)
+    for (let i = 0; i < this.room.lasers.length; i++) {
+      const l = this.room.lasers[i];
+      if (!l.on) continue;
+      let endRow = l.row + 1;
+      while (endRow < GRID_ROWS) {
+        const code = this.room.tiles[endRow][l.col];
+        if (queryTileSolid(this.activeRules, code)) break;
+        endRow += 1;
+      }
+      const lCol = queryMapColumn(this.activeRules, l.col, GRID_COLS);
+      const bx = lCol * TILE_SIZE + TILE_SIZE * 0.5 - 4;
+      const by = l.row * TILE_SIZE + 20;
+      const bh = endRow * TILE_SIZE - by;
+      if (bh > 0 && aabbOverlap(p.x, p.y, p.w, p.h, bx, by, 8, bh)) {
         this._triggerDeath();
         return;
       }
