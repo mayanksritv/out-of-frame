@@ -4,15 +4,76 @@
   "par": 2,
   "openEdges": ["left"],
   "maxActive": 1,
-  "drones": [],
+  "exitRequiresChain": true,
+  "drones": [
+    { "id": 0, "x1": 9, "y1": 1, "x2": 20, "y2": 1, "speed": 95 }
+  ],
   "lasers": [],
-  "gates": [],
-  "hint": "Cross the left edge twice: once to climb onto the ceiling, once to drop back down.",
+  "gates": [
+    {
+      "id": 0,
+      "button": [5, 16],
+      "tiles": [
+        [15, 1],
+        [15, 2],
+        [15, 3]
+      ]
+    }
+  ],
+  "shards": [
+    { "id": "s1", "col": 25, "row": 2 },
+    { "id": "s2", "col": 18, "row": 2 }
+  ],
+  "chains": [
+    {
+      "id": "r4_s1",
+      "on": "EDGE_CROSS:left",
+      "when": { "ruleActive": "gravity" },
+      "after": 0.25,
+      "do": { "action": "lightShard", "target": "s1", "label": "ceiling shard 1 lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r4_s2",
+      "on": "SHARD_LIT:s1",
+      "after": 0.3,
+      "do": { "action": "lightShard", "target": "s2", "label": "ceiling shard 2 lit" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r4_gate",
+      "on": "SHARD_LIT:s2",
+      "after": 0.3,
+      "do": { "action": "openGate", "target": 0, "label": "ceiling gate opens" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r4_drone",
+      "on": "GATE_OPEN:0",
+      "after": 0.25,
+      "do": { "action": "droneAlert", "target": 0, "speed": 130, "label": "ceiling beetle alerted" },
+      "system": "HAZARDS",
+      "side": true
+    },
+    {
+      "id": "r4_arch",
+      "on": "EDGE_CROSS:left",
+      "when": { "ruleInactive": "gravity" },
+      "after": 0.3,
+      "do": { "action": "unlockArch", "label": "arch charged & unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Flip left to open the ceiling gate, dodge the ceiling beetle, and flip left again to unlock the arch.",
   "tiles": [
     "################################",
-    "................................",
-    "................................",
-    "................................",
+    ".........D.....T................",
+    "...............T................",
+    "...............T................",
     "......................#.........",
     "......................#.........",
     "......................#.........",
@@ -25,7 +86,7 @@
     "......................#..#####..",
     "......................#.........",
     "......................#.........",
-    ".....P...^^^^^^^^^^^^^#.........",
+    "....PB...^^^^^^^^^^^^^#.........",
     "################################"
   ]
 }

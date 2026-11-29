@@ -4,13 +4,68 @@
   "par": 2,
   "openEdges": ["left", "right"],
   "maxActive": 1,
+  "exitRequiresChain": true,
   "drones": [],
-  "lasers": [],
+  "lasers": [
+    { "id": 0, "col": 28, "row": 1, "dir": "down", "phase": 0 }
+  ],
   "gates": [],
-  "hint": "Flip gravity on the left edge, then mirror on the right edge to drop onto the exit.",
+  "shards": [
+    { "id": "s1", "col": 26, "row": 2 }
+  ],
+  "bridges": [
+    {
+      "id": "b0",
+      "tiles": [
+        [28, 16],
+        [29, 16]
+      ],
+      "ceilingTiles": [
+        [28, 2],
+        [29, 2]
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "r6_shard",
+      "on": "EDGE_CROSS:left",
+      "when": { "ruleActive": "gravity" },
+      "after": 0.25,
+      "do": { "action": "lightShard", "target": "s1", "label": "ceiling shard ignites" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r6_laser",
+      "on": "SHARD_LIT:s1",
+      "after": 0.3,
+      "do": { "action": "laserOff", "target": 0, "duration": 6, "label": "laser off for 6 s" },
+      "system": "HAZARDS",
+      "side": false
+    },
+    {
+      "id": "r6_bridge",
+      "on": "EDGE_CROSS:right",
+      "when": { "ruleActive": "mirror" },
+      "after": 0.25,
+      "do": { "action": "growBridge", "target": "b0", "duration": 0, "label": "mirrored bridge grows" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r6_arch",
+      "on": "BRIDGE_GROWN:b0",
+      "after": 0.3,
+      "do": { "action": "unlockArch", "label": "arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Flip left to shut down the laser, then cross right on the ceiling to grow the bridge and unlock the arch.",
   "tiles": [
     "################################",
-    "........................#.......",
+    "................^^......#...L...",
     "........................#.......",
     "........................#.......",
     "........................#.......",

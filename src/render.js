@@ -261,8 +261,9 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   for (let i = 0; i < room.bridges.length; i++) {
     const b = room.bridges[i];
     if (!b.active) continue;
-    for (let j = 0; j < b.tiles.length; j++) {
-      const [bc, br] = b.tiles[j];
+    const bTiles = b.activeTiles || b.tiles;
+    for (let j = 0; j < bTiles.length; j++) {
+      const [bc, br] = bTiles[j];
       const sCol = queryMapColumn(activeRules, bc, GRID_COLS);
       const bx = sCol * TILE_SIZE;
       const by = br * TILE_SIZE;

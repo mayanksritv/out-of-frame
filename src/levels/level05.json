@@ -4,10 +4,71 @@
   "par": 1,
   "openEdges": ["right"],
   "maxActive": 1,
-  "drones": [],
+  "exitRequiresChain": true,
+  "drones": [
+    { "id": 0, "x1": 18, "y1": 16, "x2": 27, "y2": 16, "speed": 90 }
+  ],
   "lasers": [],
-  "gates": [],
-  "hint": "Cross the right edge to mirror the forest around you.",
+  "gates": [
+    {
+      "id": 0,
+      "button": [19, 16],
+      "tiles": [
+        [15, 14],
+        [15, 15],
+        [15, 16]
+      ]
+    }
+  ],
+  "shards": [
+    { "id": "s1", "col": 12, "row": 14 }
+  ],
+  "bridges": [
+    {
+      "id": "b0",
+      "tiles": [
+        [11, 14],
+        [12, 14],
+        [13, 14]
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "r5_gate",
+      "on": "EDGE_CROSS:right",
+      "when": { "ruleActive": "mirror" },
+      "after": 0.25,
+      "do": { "action": "openGate", "target": 0, "label": "water gate opens" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r5_bridge",
+      "on": "GATE_OPEN:0",
+      "after": 0.3,
+      "do": { "action": "growBridge", "target": "b0", "duration": 0, "label": "vine platform grows" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r5_drone",
+      "on": "BRIDGE_GROWN:b0",
+      "after": 0.3,
+      "do": { "action": "droneFlip", "target": 0, "speed": 125, "label": "patrol beetle flips" },
+      "system": "HAZARDS",
+      "side": true
+    },
+    {
+      "id": "r5_arch",
+      "on": "DRONE_ALERT:0",
+      "after": 0.25,
+      "do": { "action": "unlockArch", "label": "arch unlocked" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Cross the right edge to mirror the room, open the water gate, and unlock the arch.",
   "tiles": [
     "################################",
     "................................",
@@ -23,9 +84,9 @@
     "................................",
     "...................####.........",
     ".........................####...",
-    "................................",
-    "..........E.....................",
-    "......#####.......P.............",
+    "...............T................",
+    "..........E....T................",
+    "......#####....T..PB....D.......",
     "################################"
   ]
 }

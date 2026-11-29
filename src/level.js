@@ -281,6 +281,8 @@ export function createRoom(data, debug = false) {
   const bridges = (data.bridges || []).map((b, idx) => ({
     id: b.id ?? idx,
     tiles: b.tiles || [],
+    ceilingTiles: b.ceilingTiles || null,
+    activeTiles: b.tiles || [],
     active: false,
     timer: 0
   }));

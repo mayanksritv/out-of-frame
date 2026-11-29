@@ -5,17 +5,13 @@
   "openEdges": [],
   "maxActive": 1,
   "drones": [
-    {
-      "x1": 11,
-      "y1": 16,
-      "x2": 22,
-      "y2": 16,
-      "speed": 90
-    }
+    { "id": 0, "x1": 10, "y1": 16, "x2": 16, "y2": 16, "speed": 90 },
+    { "id": 1, "x1": 18, "y1": 12, "x2": 23, "y2": 12, "speed": 80 }
   ],
   "lasers": [],
   "gates": [
     {
+      "id": 0,
       "button": [7, 11],
       "tiles": [
         [25, 14],
@@ -24,7 +20,47 @@
       ]
     }
   ],
-  "hint": "Step on the amber button up high to open the wooden gate.",
+  "shards": [
+    { "id": "s1", "col": 22, "row": 14 }
+  ],
+  "bridges": [
+    {
+      "id": "b0",
+      "tiles": [
+        [17, 16],
+        [18, 16],
+        [19, 16],
+        [20, 16]
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "r2_bridge",
+      "on": "BUTTON_PRESS:0",
+      "after": 0.25,
+      "do": { "action": "growBridge", "target": "b0", "duration": 8, "label": "vine bridge grows (8 s)" },
+      "system": "STRUCTURE",
+      "side": false
+    },
+    {
+      "id": "r2_drone",
+      "on": "BRIDGE_GROWN:b0",
+      "after": 0.3,
+      "do": { "action": "droneAlert", "target": 0, "speed": 145, "label": "beetle wakes & speeds up" },
+      "system": "HAZARDS",
+      "side": true
+    },
+    {
+      "id": "r2_shard",
+      "on": "DRONE_ALERT:0",
+      "after": 0.25,
+      "do": { "action": "lightShard", "target": "s1", "label": "exit shard lit" },
+      "system": "PROGRESSION",
+      "side": false
+    }
+  ],
+  "hint": "Press the amber button to open the gate and grow an 8 s vine bridge over the thorns.",
   "tiles": [
     "################################",
     "#........................#.....#",
@@ -38,11 +74,11 @@
     "#........................#.....#",
     "#........................#.....#",
     "#......B.................#.....#",
-    "#....#####...............#.....#",
+    "#....#####........######.#.....#",
     "#........................#.....#",
     "#...........####.........T.....#",
     "#........................T.....#",
-    "#..P.......D.............T..E..#",
+    "#..P......D......^^^^....T..E..#",
     "################################"
   ]
 }

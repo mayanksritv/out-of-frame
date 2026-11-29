@@ -305,8 +305,9 @@ export class Game {
     for (let i = 0; i < this.room.bridges.length; i++) {
       const b = this.room.bridges[i];
       if (!b.active) continue;
-      for (let j = 0; j < b.tiles.length; j++) {
-        if (b.tiles[j][0] === tx && b.tiles[j][1] === ty) return true;
+      const bTiles = b.activeTiles || b.tiles;
+      for (let j = 0; j < bTiles.length; j++) {
+        if (bTiles[j][0] === tx && bTiles[j][1] === ty) return true;
       }
     }
     return queryTileSolid(this.activeRules, code);
@@ -640,16 +641,26 @@ export class Game {
     } else if (act.action === 'growBridge') {
       const b = this.room.bridges.find((br) => String(br.id) === String(act.target));
       if (b) {
+        const gScale = queryGravityScale(this.activeRules);
+        b.activeTiles = gScale < 0 && b.ceilingTiles ? b.ceilingTiles : b.tiles;
         b.active = true;
         b.timer = act.duration || 0;
-        if (b.tiles.length > 0) {
-          const mid = b.tiles[Math.floor(b.tiles.length / 2)];
+        if (b.activeTiles.length > 0) {
+          const mid = b.activeTiles[Math.floor(b.activeTiles.length / 2)];
           this.particles.spawnExitSwirl(
             queryMapColumn(this.activeRules, mid[0], GRID_COLS) * TILE_SIZE + 15,
             mid[1] * TILE_SIZE + 8
           );
         }
         this.chain.emit('BRIDGE_GROWN', b.id, { parentRun: run, worldTimeScale });
+      }
+    } else if (act.action === 'droneFlip') {
+      const d = this.room.drones.find((dr) => String(dr.id) === String(act.target));
+      if (d) {
+        d.dir *= -1;
+        d.alert = true;
+        d.speed = act.speed || d.baseSpeed * 1.25;
+        this.chain.emit('DRONE_ALERT', d.id, { parentRun: run, worldTimeScale });
       }
     } else if (act.action === 'droneAlert') {
       const d = this.room.drones.find((dr) => String(dr.id) === String(act.target));
