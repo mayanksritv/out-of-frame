@@ -4,26 +4,45 @@ import { InputController } from './input.js';
 import { createRoom, getTileAt } from './level.js';
 import level01 from './levels/level01.json' with { type: 'json' };
 import level02 from './levels/level02.json' with { type: 'json' };
+import level03 from './levels/level03.json' with { type: 'json' };
+import level04 from './levels/level04.json' with { type: 'json' };
+import level05 from './levels/level05.json' with { type: 'json' };
+import level06 from './levels/level06.json' with { type: 'json' };
 import {
   aabbOverlap,
   createPlayerState,
+  GRID_COLS,
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
   stepPlayer,
   TILE_SIZE
 } from './physics.js';
+import {
+  applyEdgeWrapAndNudge,
+  detectEdgeCrossing,
+  queryGravityScale,
+  queryInputMap,
+  queryMapColumn,
+  queryMapX,
+  queryTileSolid,
+  queryWorldTimeScale,
+  toggleRuleForEdge
+} from './realities.js';
 import { renderRoom } from './render.js';
 
 export const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.1;
 const DEATH_DURATION = 0.4;
 const COMPLETE_DURATION = 0.85;
+const CROSSING_FLASH_DURATION = 0.25;
+const CROSSING_FREEZE_DURATION = 0.12;
 
-const LEVELS = [level01, level02];
+const LEVELS = [level01, level02, level03, level04, level05, level06];
 
 export const GAME_STATES = {
   LOADING: 'Loading',
   PLAYING: 'Playing',
+  TRANSITION: 'Transition',
   DEAD: 'Dead',
   LEVEL_COMPLETE: 'LevelComplete',
   PAUSED: 'Paused'
@@ -31,7 +50,7 @@ export const GAME_STATES = {
 
 /**
  * Core game controller managing the fixed-timestep loop, canvas scaling,
- * orientation/visibility pausing, level loading, death/restart, and rendering.
+ * orientation/visibility pausing, rule modules, edge crossings, and rendering.
  */
 export class Game {
   /**
@@ -50,6 +69,9 @@ export class Game {
     this.levelIndex = 0;
     this.room = createRoom(LEVELS[this.levelIndex], true);
     this.player = createPlayerState(this.room.spawn.x, this.room.spawn.y);
+    this.activeRules = [];
+    this.crossings = 0;
+    this.transition = { freezeTimer: 0, flashTimer: 0, tint: '#ffffff' };
 
     this.state = GAME_STATES.LOADING;
     this.pausedBySystem = false;
@@ -113,6 +135,11 @@ export class Game {
   _loadLevel(index) {
     this.levelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
     this.room = createRoom(LEVELS[this.levelIndex], true);
+    this.activeRules = [];
+    this.crossings = 0;
+    this.transition.freezeTimer = 0;
+    this.transition.flashTimer = 0;
+
     this.player.x = this.room.spawn.x;
     this.player.y = this.room.spawn.y;
     this.player.vx = 0;
@@ -125,9 +152,9 @@ export class Game {
     this.stateTimer = 0;
   }
 
-  _isTileSolid(tx, ty) {
+  _isTileSolid(screenTx, ty) {
+    const tx = queryMapColumn(this.activeRules, screenTx, GRID_COLS);
     const code = getTileAt(this.room, tx, ty);
-    if (code === '#' || code === 'S') return true;
     if (code === 'T') {
       for (let i = 0; i < this.room.gates.length; i++) {
         const g = this.room.gates[i];
@@ -137,8 +164,9 @@ export class Game {
           }
         }
       }
+      return false;
     }
-    return false;
+    return queryTileSolid(this.activeRules, code);
   }
 
   _onResize() {
@@ -210,8 +238,12 @@ export class Game {
         this.state = GAME_STATES.PAUSED;
       }
     }
-    if (this.input.consumeAction('restart') && this.state === GAME_STATES.PLAYING) {
+    if (
+      this.input.consumeAction('restart') &&
+      (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.TRANSITION)
+    ) {
       this._loadLevel(this.levelIndex);
+      this.state = GAME_STATES.PLAYING;
     }
 
     if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED && this.state !== GAME_STATES.LOADING) {
@@ -227,10 +259,23 @@ export class Game {
 
   _fixedUpdate(dt) {
     this.elapsed += dt;
+    if (this.transition.flashTimer > 0) {
+      this.transition.flashTimer = Math.max(0, this.transition.flashTimer - dt);
+    }
+
+    const gravityScale = queryGravityScale(this.activeRules);
+
+    if (this.state === GAME_STATES.TRANSITION) {
+      this.transition.freezeTimer -= dt;
+      if (this.transition.freezeTimer <= 0) {
+        this.state = GAME_STATES.PLAYING;
+      }
+      return;
+    }
 
     if (this.state === GAME_STATES.DEAD) {
       this.stateTimer -= dt;
-      this.ila.update(this.player, dt, 1, 'dead');
+      this.ila.update(this.player, dt, gravityScale, 'dead');
       if (this.stateTimer <= 0) {
         this._loadLevel(this.levelIndex);
         this.state = GAME_STATES.PLAYING;
@@ -240,7 +285,7 @@ export class Game {
 
     if (this.state === GAME_STATES.LEVEL_COMPLETE) {
       this.stateTimer -= dt;
-      this.ila.update(this.player, dt, 1, 'celebrate');
+      this.ila.update(this.player, dt, gravityScale, 'celebrate');
       if (this.stateTimer <= 0) {
         this._loadLevel(this.levelIndex + 1);
         this.state = GAME_STATES.PLAYING;
@@ -248,15 +293,49 @@ export class Game {
       return;
     }
 
-    const frameInput = this.input.readFrameInput();
-    stepPlayer(this.player, frameInput, dt, this._isTileSolid, 1);
-    this.ila.update(this.player, dt, 1, 'playing');
+    const rawInput = this.input.readFrameInput();
+    const mappedInput = queryInputMap(this.activeRules, rawInput);
 
-    this._updateWorldEntities(dt);
+    stepPlayer(this.player, mappedInput, dt, this._isTileSolid, gravityScale);
+    this.ila.update(this.player, dt, gravityScale, 'playing');
+
+    const worldDt = dt * queryWorldTimeScale(this.activeRules);
+    this._updateWorldEntities(worldDt);
+
+    // Check open-edge crossing
+    const crossedEdge = detectEdgeCrossing(this.player, this.room.openEdges);
+    if (crossedEdge) {
+      this._handleEdgeCrossing(crossedEdge);
+      return;
+    }
+
     this._checkInteractions();
   }
 
-  _updateWorldEntities(dt) {
+  _handleEdgeCrossing(edge) {
+    const { nextRules, toggledRule } = toggleRuleForEdge(
+      this.activeRules,
+      edge,
+      this.room.maxActive,
+      this.room
+    );
+    this.activeRules = nextRules;
+    this.crossings += 1;
+
+    const ok = applyEdgeWrapAndNudge(this.player, edge, this._isTileSolid);
+    if (!ok) {
+      this._loadLevel(this.levelIndex);
+      this.state = GAME_STATES.PLAYING;
+      return;
+    }
+
+    this.transition.freezeTimer = CROSSING_FREEZE_DURATION;
+    this.transition.flashTimer = CROSSING_FLASH_DURATION;
+    this.transition.tint = toggledRule ? toggledRule.tint : '#ffffff';
+    this.state = GAME_STATES.TRANSITION;
+  }
+
+  _updateWorldEntities(worldDt) {
     for (let i = 0; i < this.room.drones.length; i++) {
       const d = this.room.drones[i];
       const targetX = d.dir > 0 ? d.x2 : d.x1;
@@ -264,7 +343,7 @@ export class Game {
       const dx = targetX - d.x;
       const dy = targetY - d.y;
       const dist = Math.hypot(dx, dy);
-      const step = d.speed * dt;
+      const step = d.speed * worldDt;
       if (dist <= step) {
         d.x = targetX;
         d.y = targetY;
@@ -283,7 +362,8 @@ export class Game {
     for (let i = 0; i < this.room.gates.length; i++) {
       const g = this.room.gates[i];
       if (!g.open) {
-        const bx = g.button[0] * TILE_SIZE + 3;
+        const bCol = queryMapColumn(this.activeRules, g.button[0], GRID_COLS);
+        const bx = bCol * TILE_SIZE + 3;
         const by = (g.button[1] + 1) * TILE_SIZE - 14;
         if (aabbOverlap(p.x, p.y, p.w, p.h, bx, by, 24, 14)) {
           g.open = true;
@@ -294,7 +374,8 @@ export class Game {
     // Thorns (~80% hitbox at bottom of tile)
     for (let i = 0; i < this.room.thorns.length; i++) {
       const t = this.room.thorns[i];
-      if (aabbOverlap(p.x, p.y, p.w, p.h, t.col * TILE_SIZE + 3, t.row * TILE_SIZE + 10, 24, 20)) {
+      const tCol = queryMapColumn(this.activeRules, t.col, GRID_COLS);
+      if (aabbOverlap(p.x, p.y, p.w, p.h, tCol * TILE_SIZE + 3, t.row * TILE_SIZE + 10, 24, 20)) {
         this._triggerDeath();
         return;
       }
@@ -303,15 +384,24 @@ export class Game {
     // Drones (~80% of 40x32 -> 32x24)
     for (let i = 0; i < this.room.drones.length; i++) {
       const d = this.room.drones[i];
-      if (aabbOverlap(p.x, p.y, p.w, p.h, d.x - 16, d.y - 12, 32, 24)) {
+      const dx = queryMapX(this.activeRules, d.x);
+      if (aabbOverlap(p.x, p.y, p.w, p.h, dx - 16, d.y - 12, 32, 24)) {
         this._triggerDeath();
         return;
       }
     }
 
     // Exit arch (~80% of 60x90 -> 48x72)
-    const exX = this.room.exit.col * TILE_SIZE + TILE_SIZE * 0.5 - 24;
-    const exY = (this.room.exit.row + 1) * TILE_SIZE - 72;
+    const exCol = queryMapColumn(this.activeRules, this.room.exit.col, GRID_COLS);
+    const ceilingAttached =
+      this.room.exit.row > 0 &&
+      this.room.tiles[this.room.exit.row - 1][this.room.exit.col] === '#' &&
+      this.room.tiles[this.room.exit.row + 1]?.[this.room.exit.col] !== '#';
+    const exX = exCol * TILE_SIZE + TILE_SIZE * 0.5 - 24;
+    const exY = ceilingAttached
+      ? this.room.exit.row * TILE_SIZE
+      : (this.room.exit.row + 1) * TILE_SIZE - 72;
+
     if (aabbOverlap(p.x, p.y, p.w, p.h, exX, exY, 48, 72)) {
       this.state = GAME_STATES.LEVEL_COMPLETE;
       this.stateTimer = COMPLETE_DURATION;
@@ -334,7 +424,10 @@ export class Game {
     }
 
     renderRoom(ctx, this.room, this.player, this.ila, {
-      gravityScale: 1,
+      activeRules: this.activeRules,
+      crossings: this.crossings,
+      elapsed: this.elapsed,
+      transition: this.transition,
       debug: this.debug
     });
 

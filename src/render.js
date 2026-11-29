@@ -1,6 +1,14 @@
 import { drawAsset } from './assets.js';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, TILE_SIZE } from './physics.js';
-import { GRID_COLS, GRID_ROWS } from './physics.js';
+import { GRID_COLS, GRID_ROWS, LOGICAL_HEIGHT, LOGICAL_WIDTH, TILE_SIZE } from './physics.js';
+import {
+  drawRuleChips,
+  drawRuleOverlays,
+  getRuleForEdge,
+  queryGravityScale,
+  queryMapColumn,
+  queryMapX,
+  queryTileSolid
+} from './realities.js';
 
 /**
  * Deterministic hash for seeded tile variation (0..3).
@@ -10,7 +18,7 @@ function tileHash(col, row) {
 }
 
 /**
- * Render the room, tiles, props, hazards, and Ila.
+ * Render the room, tiles, open-edge curtains, props, hazards, Ila, and rule overlays/chips.
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} room
  * @param {object} player
@@ -18,17 +26,42 @@ function tileHash(col, row) {
  * @param {object} [options]
  */
 export function renderRoom(ctx, room, player, ila, options = {}) {
-  const { gravityScale = 1, mapColumn = (c) => c, tileSolid = null, debug = false } = options;
+  const {
+    activeRules = [],
+    crossings = 0,
+    elapsed = 0,
+    transition = null,
+    debug = false
+  } = options;
 
-  // Background layers
+  const gravityScale = queryGravityScale(activeRules);
+  const isMirrored = queryMapColumn(activeRules, 0, GRID_COLS) !== 0;
+
+  // Background layers (flipped horizontally when mirrored)
+  ctx.save();
+  if (isMirrored) {
+    ctx.translate(LOGICAL_WIDTH, 0);
+    ctx.scale(-1, 1);
+  }
   drawAsset(ctx, 'bg/far', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
   drawAsset(ctx, 'bg/mid', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
   drawAsset(ctx, 'bg/near', 0, LOGICAL_HEIGHT - 180, LOGICAL_WIDTH, 180);
+  ctx.restore();
+
+  // Active rule tint overlay (15-20% opacity)
+  if (activeRules.length > 0) {
+    const topRule = activeRules[activeRules.length - 1];
+    ctx.save();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = topRule.tint;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.restore();
+  }
 
   // Tiles
   for (let row = 0; row < GRID_ROWS; row++) {
     for (let screenCol = 0; screenCol < GRID_COLS; screenCol++) {
-      const col = mapColumn(screenCol, GRID_COLS);
+      const col = queryMapColumn(activeRules, screenCol, GRID_COLS);
       const code = room.tiles[row][col];
       const x = screenCol * TILE_SIZE;
       const y = row * TILE_SIZE;
@@ -38,15 +71,15 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
         const asset = above === '#' ? 'tiles/dirt' : 'tiles/solid';
         drawVariedTile(ctx, asset, x, y, col, row);
       } else if (code === 'S') {
-        const solid = tileSolid ? tileSolid('S') : true;
+        const solid = queryTileSolid(activeRules, 'S');
         ctx.save();
         if (!solid) ctx.globalAlpha = 0.25;
         drawAsset(ctx, 'tiles/phase', x, y, TILE_SIZE, TILE_SIZE);
         ctx.restore();
       } else if (code === 'G') {
-        const solid = tileSolid ? tileSolid('G') : false;
+        const solid = queryTileSolid(activeRules, 'G');
         ctx.save();
-        if (!solid) ctx.globalAlpha = 0.3;
+        if (!solid) ctx.globalAlpha = 0.25;
         drawAsset(ctx, 'tiles/ghost', x, y, TILE_SIZE, TILE_SIZE);
         ctx.restore();
       }
@@ -56,22 +89,35 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   // Thorns
   for (let i = 0; i < room.thorns.length; i++) {
     const t = room.thorns[i];
-    const screenCol = mapColumn(t.col, GRID_COLS);
+    const screenCol = queryMapColumn(activeRules, t.col, GRID_COLS);
     drawAsset(ctx, 'props/thorns', screenCol * TILE_SIZE, t.row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
   }
 
-  // Exit arch (60x90, anchored at bottom center of E tile)
+  // Exit arch (60x90, flips vertically if hanging from ceiling)
   {
-    const exCol = mapColumn(room.exit.col, GRID_COLS);
-    const archX = exCol * TILE_SIZE + TILE_SIZE * 0.5 - 30;
-    const archY = (room.exit.row + 1) * TILE_SIZE - 90;
-    drawAsset(ctx, 'props/arch', archX, archY, 60, 90);
+    const exCol = queryMapColumn(activeRules, room.exit.col, GRID_COLS);
+    const ceilingAttached =
+      room.exit.row > 0 &&
+      room.tiles[room.exit.row - 1][room.exit.col] === '#' &&
+      room.tiles[room.exit.row + 1]?.[room.exit.col] !== '#';
+
+    const cx = exCol * TILE_SIZE + TILE_SIZE * 0.5;
+    if (ceilingAttached) {
+      ctx.save();
+      ctx.translate(cx, room.exit.row * TILE_SIZE);
+      ctx.scale(1, -1);
+      drawAsset(ctx, 'props/arch', -30, -90, 60, 90);
+      ctx.restore();
+    } else {
+      const archY = (room.exit.row + 1) * TILE_SIZE - 90;
+      drawAsset(ctx, 'props/arch', cx - 30, archY, 60, 90);
+    }
   }
 
   // Buttons & Gates
   for (let i = 0; i < room.gates.length; i++) {
     const g = room.gates[i];
-    const bCol = mapColumn(g.button[0], GRID_COLS);
+    const bCol = queryMapColumn(activeRules, g.button[0], GRID_COLS);
     const bRow = g.button[1];
     const bx = bCol * TILE_SIZE;
     const by = (bRow + 1) * TILE_SIZE - (g.open ? 7 : 14);
@@ -80,7 +126,7 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     if (!g.open) {
       for (let j = 0; j < g.tiles.length; j++) {
         const [tc, tr] = g.tiles[j];
-        const sCol = mapColumn(tc, GRID_COLS);
+        const sCol = queryMapColumn(activeRules, tc, GRID_COLS);
         drawAsset(ctx, 'props/gate', sCol * TILE_SIZE, tr * TILE_SIZE, TILE_SIZE, TILE_SIZE);
       }
     }
@@ -89,31 +135,113 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   // Drones (beetle ~40x32)
   for (let i = 0; i < room.drones.length; i++) {
     const d = room.drones[i];
-    const dx = mapColumn === null ? d.x : d.x;
-    const drawX = dx - 20;
-    const drawY = d.y - 16;
+    const dx = queryMapX(activeRules, d.x);
+    const dir = isMirrored ? -d.dir : d.dir;
     ctx.save();
-    ctx.translate(drawX + 20, drawY + 16);
-    if (d.dir < 0) ctx.scale(-1, 1);
+    ctx.translate(dx, d.y);
+    if (dir < 0) ctx.scale(-1, 1);
     drawAsset(ctx, 'props/beetle', -20, -16, 40, 32);
     ctx.restore();
   }
 
+  // Open edge mist curtains & closed edge borders
+  drawEdgeCurtains(ctx, room, elapsed);
+
   // Ila
   ila.draw(ctx, player, gravityScale);
 
-  // HUD bar (minimal for Step 3)
-  ctx.fillStyle = 'rgba(11, 20, 16, 0.72)';
+  // Rule overlays
+  drawRuleOverlays(ctx, activeRules);
+
+  // Crossing transition flash (0.25 s)
+  if (transition && transition.flashTimer > 0) {
+    const alpha = Math.max(0, (transition.flashTimer / 0.25) * 0.45);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = transition.tint;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.restore();
+  }
+
+  // HUD bar + active rule chips
+  ctx.fillStyle = 'rgba(11, 20, 16, 0.76)';
   ctx.beginPath();
-  ctx.roundRect(14, 10, 260, 32, 10);
+  ctx.roundRect(14, 10, 320, 32, 10);
   ctx.fill();
   ctx.fillStyle = '#eef6ea';
   ctx.font = '600 14px Fredoka, system-ui, sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText(`Room ${room.id}: ${room.name}`, 26, 31);
+  ctx.fillText(`Room ${room.id}: ${room.name}  •  Crossings ${crossings}/${room.par}`, 26, 31);
+
+  drawRuleChips(ctx, activeRules, 14, 48);
 
   if (debug) {
-    renderDebugOverlay(ctx, room, player, ila);
+    renderDebugOverlay(ctx, room, player, ila, activeRules);
+  }
+}
+
+function drawEdgeCurtains(ctx, room, elapsed) {
+  const pulse = 0.65 + 0.35 * Math.sin(elapsed * 4.5);
+
+  const drawCurtain = (edge, x1, y1, x2, y2, gx, gy, gw, gh) => {
+    const rule = getRuleForEdge(edge);
+    if (!rule) return;
+    ctx.save();
+    const grad = ctx.createLinearGradient(
+      edge === 'left' ? 0 : edge === 'right' ? LOGICAL_WIDTH : 0,
+      edge === 'top' ? 0 : edge === 'bottom' ? LOGICAL_HEIGHT : 0,
+      edge === 'left' ? 28 : edge === 'right' ? LOGICAL_WIDTH - 28 : 0,
+      edge === 'top' ? 28 : edge === 'bottom' ? LOGICAL_HEIGHT - 28 : 0
+    );
+    grad.addColorStop(0, rule.tint);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.28 * pulse;
+    ctx.fillStyle = grad;
+    ctx.fillRect(gx, gy, gw, gh);
+
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = rule.tint;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 8]);
+    ctx.lineDashOffset = -elapsed * 32;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (room.openEdges.has('left')) {
+    drawCurtain('left', 2, 0, 2, LOGICAL_HEIGHT, 0, 0, 28, LOGICAL_HEIGHT);
+  }
+  if (room.openEdges.has('right')) {
+    drawCurtain(
+      'right',
+      LOGICAL_WIDTH - 2,
+      0,
+      LOGICAL_WIDTH - 2,
+      LOGICAL_HEIGHT,
+      LOGICAL_WIDTH - 28,
+      0,
+      28,
+      LOGICAL_HEIGHT
+    );
+  }
+  if (room.openEdges.has('top')) {
+    drawCurtain('top', 0, 2, LOGICAL_WIDTH, 2, 0, 0, LOGICAL_WIDTH, 28);
+  }
+  if (room.openEdges.has('bottom')) {
+    drawCurtain(
+      'bottom',
+      0,
+      LOGICAL_HEIGHT - 2,
+      LOGICAL_WIDTH,
+      LOGICAL_HEIGHT - 2,
+      0,
+      LOGICAL_HEIGHT - 28,
+      LOGICAL_WIDTH,
+      28
+    );
   }
 }
 
@@ -136,7 +264,7 @@ function drawVariedTile(ctx, asset, x, y, col, row) {
   ctx.restore();
 }
 
-function renderDebugOverlay(ctx, room, player, ila) {
+function renderDebugOverlay(ctx, room, player, ila, activeRules) {
   ctx.save();
   ctx.strokeStyle = 'rgba(142, 240, 192, 0.12)';
   ctx.lineWidth = 1;
@@ -153,26 +281,17 @@ function renderDebugOverlay(ctx, room, player, ila) {
     ctx.stroke();
   }
 
-  // Player hitbox
   ctx.strokeStyle = '#ff6b6b';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(player.x, player.y, player.w, player.h);
 
-  // Thorn hitboxes
-  ctx.strokeStyle = '#ffd166';
-  for (let i = 0; i < room.thorns.length; i++) {
-    const t = room.thorns[i];
-    ctx.strokeRect(t.col * TILE_SIZE + 3, t.row * TILE_SIZE + 10, 24, 20);
-  }
-
-  // Info box
   ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
-  ctx.fillRect(14, 48, 250, 66);
+  ctx.fillRect(14, 84, 290, 68);
   ctx.fillStyle = '#8ef0c0';
   ctx.font = '12px monospace';
   ctx.textAlign = 'left';
-  ctx.fillText(`Room ${room.id} (${room.name})`, 24, 68);
-  ctx.fillText(`Pos: ${player.x.toFixed(1)}, ${player.y.toFixed(1)}`, 24, 86);
-  ctx.fillText(`Frame: ${ila.currentFrame}`, 24, 104);
+  ctx.fillText(`Room ${room.id} | Rules: ${activeRules.map((r) => r.id).join(', ') || 'none'}`, 24, 104);
+  ctx.fillText(`Pos: ${player.x.toFixed(1)}, ${player.y.toFixed(1)}`, 24, 122);
+  ctx.fillText(`Frame: ${ila.currentFrame}`, 24, 140);
   ctx.restore();
 }
