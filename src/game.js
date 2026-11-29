@@ -12,6 +12,8 @@ import level07 from './levels/level07.json' with { type: 'json' };
 import level08 from './levels/level08.json' with { type: 'json' };
 import level09 from './levels/level09.json' with { type: 'json' };
 import level10 from './levels/level10.json' with { type: 'json' };
+import level11 from './levels/level11.json' with { type: 'json' };
+import level12 from './levels/level12.json' with { type: 'json' };
 import {
   aabbOverlap,
   createPlayerState,
@@ -42,7 +44,20 @@ const COMPLETE_DURATION = 0.85;
 const CROSSING_FLASH_DURATION = 0.25;
 const CROSSING_FREEZE_DURATION = 0.12;
 
-const LEVELS = [level01, level02, level03, level04, level05, level06, level07, level08, level09, level10];
+const LEVELS = [
+  level01,
+  level02,
+  level03,
+  level04,
+  level05,
+  level06,
+  level07,
+  level08,
+  level09,
+  level10,
+  level11,
+  level12
+];
 
 export const GAME_STATES = {
   LOADING: 'Loading',
