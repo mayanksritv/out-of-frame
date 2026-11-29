@@ -19,6 +19,14 @@ export class UIManager {
   constructor() {
     /** @type {Array<{ x: number, y: number, w: number, h: number, onClick: () => void }>} */
     this.buttons = [];
+    this.trailSelected = 0;
+    this.trailScroll = 0;
+    this.trailIlaX = 0;
+    this.trailIlaY = 260;
+    this.trailIlaFacing = 1;
+    this.trailDragging = false;
+    this.trailDragStartX = 0;
+    this.trailDragMoved = false;
   }
 
   clearButtons() {
@@ -164,106 +172,380 @@ export class UIManager {
     );
   }
 
+  _getTrailNodePos(i) {
+    const x = 130 + i * 165;
+    const y = 270 + Math.sin(i * 0.85) * 72;
+    return { x, y };
+  }
+
+  handleTrailPointerDown(lx) {
+    this.trailDragging = true;
+    this.trailDragStartX = lx;
+    this.trailDragMoved = false;
+  }
+
+  handleTrailPointerMove(lx) {
+    if (!this.trailDragging) return;
+    const dx = lx - this.trailDragStartX;
+    if (Math.abs(dx) > 6) this.trailDragMoved = true;
+    this.trailDragStartX = lx;
+    this.trailScroll = Math.max(0, Math.min(1150, this.trailScroll - dx));
+  }
+
+  handleTrailPointerUp() {
+    const moved = this.trailDragMoved;
+    this.trailDragging = false;
+    this.trailDragMoved = false;
+    return moved;
+  }
+
+  handleTrailKey(code, game, levels) {
+    if (code === 'ArrowRight' || code === 'KeyD') {
+      this.trailSelected = Math.min(levels.length - 1, this.trailSelected + 1);
+      game.playUiClick();
+      return true;
+    }
+    if (code === 'ArrowLeft' || code === 'KeyA') {
+      this.trailSelected = Math.max(0, this.trailSelected - 1);
+      game.playUiClick();
+      return true;
+    }
+    if (code === 'Enter' || code === 'Space') {
+      const lv = levels[this.trailSelected];
+      if (isRoomUnlocked(game.save, lv.id)) {
+        game.playUiClick();
+        game.startLevel(this.trailSelected);
+      }
+      return true;
+    }
+    return false;
+  }
+
   renderLevelSelect(ctx, game, levels) {
     this.clearButtons();
     this.drawBackdrop(ctx, game.elapsed);
 
+    // Header
     ctx.fillStyle = '#eef6ea';
-    ctx.font = '700 28px Fredoka, system-ui, sans-serif';
+    ctx.font = '700 26px Fredoka, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Select a Room', LOGICAL_WIDTH * 0.5, 42);
+    ctx.fillText('Forest Trail', LOGICAL_WIDTH * 0.5, 38);
 
-    // Chain badges & ring total at top-right
+    this.drawArchButton(ctx, 24, 16, 108, 40, '← Back');
+    this.addButton(24, 16, 108, 40, () => {
+      game.playUiClick();
+      game.setState('Menu');
+    });
+
+    this.drawArchButton(ctx, 144, 16, 128, 40, 'Outfits', { sub: `${game.save.shards} Shards` });
+    this.addButton(144, 16, 128, 40, () => {
+      game.playUiClick();
+      game.setState('Outfits');
+    });
+
     const totalChains = getChainBadgeCount(game.save);
     const rings1to9 = getRingsCount(game.save, 1, 9);
     ctx.fillStyle = '#ffd97d';
     ctx.font = '600 15px Fredoka, system-ui, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`⚡ Chains: ${totalChains}/12  •  Rings 1–9: ${rings1to9}/12+`, LOGICAL_WIDTH - 24, 40);
+    ctx.fillText(`⚡ Chains: ${totalChains}/12  •  Rings 1–9: ${rings1to9}/12+`, LOGICAL_WIDTH - 24, 38);
 
-    // Back button
-    this.drawArchButton(ctx, 24, 18, 110, 42, '← Back');
-    this.addButton(24, 18, 110, 42, () => {
-      game.playUiClick();
-      game.setState('Menu');
-    });
+    // Smoothly scroll & walk Ila toward selected arch
+    const selPos = this._getTrailNodePos(this.trailSelected);
+    if (!this.trailDragging) {
+      const targetScroll = Math.max(0, Math.min(1150, selPos.x - LOGICAL_WIDTH * 0.5));
+      this.trailScroll += (targetScroll - this.trailScroll) * 0.12;
+    }
+    const dxIla = selPos.x - this.trailIlaX;
+    const dyIla = selPos.y + 18 - this.trailIlaY;
+    if (Math.abs(dxIla) > 2) this.trailIlaFacing = dxIla > 0 ? 1 : -1;
+    this.trailIlaX += dxIla * 0.12;
+    this.trailIlaY += dyIla * 0.12;
 
-    const cols = 4;
-    const cardW = 196;
-    const cardH = 122;
-    const gapX = 22;
-    const gapY = 18;
-    const gridW = cols * cardW + (cols - 1) * gapX;
-    const startX = (LOGICAL_WIDTH - gridW) * 0.5;
-    const startY = 82;
+    const scroll = this.trailScroll;
 
+    // Winding forest path connecting all 12 arches
+    ctx.save();
+    ctx.strokeStyle = 'rgba(124, 224, 181, 0.35)';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < levels.length; i++) {
+      const p = this._getTrailNodePos(i);
+      const sx = p.x - scroll;
+      if (i === 0) ctx.moveTo(sx, p.y + 18);
+      else ctx.lineTo(sx, p.y + 18);
+    }
+    ctx.stroke();
+
+    // Dashed glowing path overlay
+    ctx.strokeStyle = '#ffd97d';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.lineDashOffset = -game.elapsed * 20;
+    ctx.stroke();
+    ctx.restore();
+
+    // 12-ring visual gate between Room 9 and Room 10
+    if (rings1to9 < 12) {
+      const p9 = this._getTrailNodePos(8);
+      const p10 = this._getTrailNodePos(9);
+      const gx = (p9.x + p10.x) * 0.5 - scroll;
+      const gy = (p9.y + p10.y) * 0.5 + 18;
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 38, 28, 0.92)';
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(gx - 48, gy - 26, 96, 52, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffd166';
+      ctx.font = '700 12px Fredoka, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🔒 12 Rings', gx, gy - 4);
+      ctx.fillStyle = '#eef6ea';
+      ctx.fillText(`${rings1to9}/12`, gx, gy + 14);
+      ctx.restore();
+    }
+
+    // Draw 12 arch nodes along the trail
     for (let i = 0; i < levels.length; i++) {
       const lv = levels[i];
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      const x = startX + col * (cardW + gapX);
-      const y = startY + row * (cardH + gapY);
+      const pos = this._getTrailNodePos(i);
+      const sx = pos.x - scroll;
+      const sy = pos.y;
+      if (sx < -120 || sx > LOGICAL_WIDTH + 120) continue;
 
       const unlocked = isRoomUnlocked(game.save, lv.id);
       const rings = game.save.rings[lv.id] || 0;
       const hasChain = Boolean(game.save.chainCompleted?.[lv.id]);
-      const needsRings = lv.id >= 10 && lv.id <= (game.save.unlockedLevel || 1) && rings1to9 < 12;
-      const badge = !unlocked
-        ? 'ui/badge-locked'
-        : rings > 0
-          ? 'ui/badge-done'
-          : 'ui/badge-open';
+      const selected = i === this.trailSelected;
+      const badge = !unlocked ? 'ui/badge-locked' : rings > 0 ? 'ui/badge-done' : 'ui/badge-open';
 
       ctx.save();
-      ctx.fillStyle = unlocked ? 'rgba(18, 38, 28, 0.88)' : 'rgba(14, 22, 18, 0.72)';
-      ctx.strokeStyle = unlocked ? (rings > 0 ? '#7ce0b5' : '#ffd97d') : '#384c42';
-      ctx.lineWidth = 2;
-      if (unlocked && rings === 0) ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      ctx.roundRect(x, y, cardW, cardH, 18);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-
-      drawAsset(ctx, badge, x + 12, y + 14, 46, 56);
-
-      ctx.fillStyle = unlocked ? '#eef6ea' : '#7f9689';
-      ctx.font = '700 16px Fredoka, system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(`${lv.id}. ${lv.name}`, x + 66, y + 32);
-
-      ctx.fillStyle = needsRings ? '#ffd166' : '#a9c7b5';
-      ctx.font = '500 13px Fredoka, system-ui, sans-serif';
-      const best = game.save.bestCrossings[lv.id];
-      const bestText = best !== undefined ? `Best: ${best} (Par ${lv.par})` : `Par: ${lv.par}`;
-      const lockText = needsRings ? `Need 12 rings (${rings1to9}/12)` : 'Locked';
-      ctx.fillText(unlocked ? bestText : lockText, x + 66, y + 54);
-
-      if (hasChain) {
-        ctx.fillStyle = '#ffd97d';
-        ctx.font = '700 14px Fredoka, system-ui, sans-serif';
-        ctx.fillText('⚡', x + cardW - 24, y + 92);
+      if (selected) {
+        ctx.strokeStyle = '#ffd97d';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.roundRect(sx - 68, sy - 64, 136, 152, 20);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
+
+      if (!unlocked) ctx.globalAlpha = 0.55;
+      drawAsset(ctx, badge, sx - 28, sy - 46, 56, 68);
+
+      // Room label
+      ctx.fillStyle = unlocked ? '#eef6ea' : '#8da396';
+      ctx.font = '700 14px Fredoka, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${lv.id}. ${lv.name}`, sx, sy + 42);
 
       // 3 rings
       for (let r = 0; r < 3; r++) {
         drawAsset(
           ctx,
           r < rings ? 'ui/ring-earned' : 'ui/ring-empty',
-          x + 66 + r * 30,
-          y + 72,
-          24,
-          24
+          sx - 34 + r * 24,
+          sy + 52,
+          20,
+          20
         );
       }
 
-      if (unlocked) {
-        this.addButton(x, y, cardW, cardH, () => {
+      if (hasChain) {
+        ctx.fillStyle = '#ffd97d';
+        ctx.font = '700 14px Fredoka, system-ui, sans-serif';
+        ctx.fillText('⚡', sx + 48, sy - 32);
+      }
+      ctx.restore();
+
+      this.addButton(sx - 68, sy - 64, 136, 152, () => {
+        if (this.trailSelected === i && unlocked) {
           game.playUiClick();
           game.startLevel(i);
-        });
-      }
+        } else {
+          this.trailSelected = i;
+          game.playUiClick();
+        }
+      });
     }
+
+    // Ila walking along the trail
+    const walking = Math.abs(dxIla) > 4;
+    const ilaFrame = walking ? (Math.floor(game.elapsed * 10) % 2 === 0 ? 'run1' : 'run2') : 'idle';
+    ctx.save();
+    ctx.translate(this.trailIlaX - scroll, this.trailIlaY + 12);
+    ctx.scale(this.trailIlaFacing, 1);
+    drawAsset(ctx, `${game.save.selectedOutfit}/${ilaFrame}`, -20, -48, 40, 50, {
+      lanternColor: getLanternColorHex(game.save)
+    });
+    ctx.restore();
+
+    // Bottom hint bar
+    ctx.fillStyle = '#a9c7b5';
+    ctx.font = '500 13px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      'Drag or use ◀/▶ to walk the trail  •  Tap selected arch (or press Enter) to enter',
+      LOGICAL_WIDTH * 0.5,
+      LOGICAL_HEIGHT - 22
+    );
+  }
+
+  renderHowToPlay(ctx, game) {
+    this.clearButtons();
+    this.drawBackdrop(ctx, game.elapsed);
+
+    this.drawArchButton(ctx, 24, 16, 110, 42, '← Back');
+    this.addButton(24, 16, 110, 42, () => {
+      game.playUiClick();
+      game.setState(game.returnState || 'Menu');
+    });
+
+    ctx.fillStyle = '#eef6ea';
+    ctx.font = '700 28px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('How It Works', LOGICAL_WIDTH * 0.5, 40);
+
+    const t = game.elapsed;
+    const descs = {
+      left: 'Left edge flips gravity.',
+      right: 'Right edge mirrors the room.',
+      top: 'Top edge slows hazards.',
+      bottom: 'Bottom swaps phase & ghost.'
+    };
+
+    const cardW = 208;
+    const cardH = 224;
+    const gap = 18;
+    const startX = (LOGICAL_WIDTH - (cardW * 4 + gap * 3)) * 0.5;
+
+    for (let i = 0; i < RULES.length; i++) {
+      const rule = RULES[i];
+      const x = startX + i * (cardW + gap);
+      const y = 78;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 38, 28, 0.9)';
+      ctx.strokeStyle = rule.tint;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, cardW, cardH, 18);
+      ctx.fill();
+      ctx.stroke();
+
+      // Mini animated preview box
+      ctx.fillStyle = 'rgba(8, 16, 12, 0.75)';
+      ctx.beginPath();
+      ctx.roundRect(x + 14, y + 14, cardW - 28, 108, 12);
+      ctx.fill();
+
+      const cx = x + cardW * 0.5;
+      const cy = y + 68;
+      const phase = (t * 0.8 + i * 0.3) % 2;
+      const active = phase > 1;
+
+      if (rule.edge === 'left') {
+        const iy = active ? cy - 26 : cy + 20;
+        ctx.fillStyle = rule.tint;
+        ctx.fillRect(x + 22, y + 20, 4, 96);
+        ctx.fillStyle = '#ffd97d';
+        ctx.beginPath();
+        ctx.arc(cx, iy, 9, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (rule.edge === 'right') {
+        const bx = active ? cx + 34 : cx - 34;
+        ctx.fillStyle = rule.tint;
+        ctx.fillRect(x + cardW - 26, y + 20, 4, 96);
+        ctx.fillStyle = '#8ef0c0';
+        ctx.fillRect(bx - 16, cy + 12, 32, 10);
+      } else if (rule.edge === 'top') {
+        const spd = active ? 0.4 : 1.0;
+        const bx = cx + Math.sin(t * 3 * spd) * 44;
+        ctx.fillStyle = rule.tint;
+        ctx.fillRect(x + 24, y + 20, cardW - 48, 4);
+        ctx.fillStyle = '#ff6b6b';
+        ctx.beginPath();
+        ctx.arc(bx, cy + 8, 8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = rule.tint;
+        ctx.fillRect(x + 24, y + 112, cardW - 48, 4);
+        ctx.globalAlpha = active ? 0.25 : 1;
+        ctx.fillStyle = '#3d8b68';
+        ctx.fillRect(cx - 32, cy - 10, 22, 32);
+        ctx.globalAlpha = active ? 1 : 0.25;
+        ctx.fillStyle = '#7ce0b5';
+        ctx.fillRect(cx + 10, cy + 12, 28, 10);
+      }
+      ctx.globalAlpha = 1;
+
+      drawAsset(ctx, rule.icon, x + 16, y + 134, 28, 28);
+      ctx.fillStyle = rule.tint;
+      ctx.font = '700 15px Fredoka, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(rule.name, x + 52, y + 153);
+
+      ctx.fillStyle = '#dceee2';
+      ctx.font = '500 13px Fredoka, system-ui, sans-serif';
+      ctx.fillText(descs[rule.edge] || '', x + 16, y + 188);
+      ctx.restore();
+    }
+
+    // Bottom looping Domino Protocol chain animation
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 38, 28, 0.9)';
+    ctx.strokeStyle = '#ffd97d';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(44, 324, LOGICAL_WIDTH - 88, 174, 20);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffd97d';
+    ctx.font = '700 17px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('The Domino Protocol: One Action → Many Consequences', LOGICAL_WIDTH * 0.5, 356);
+
+    const nodes = ['Edge Cross', 'Shard Lit', 'Laser Off', 'Arch Unlocked'];
+    const stepPos = (t * 0.9) % 4;
+    for (let i = 0; i < nodes.length; i++) {
+      const nx = 160 + i * 210;
+      const ny = 424;
+      if (i < nodes.length - 1) {
+        ctx.strokeStyle = 'rgba(124, 224, 181, 0.35)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(nx + 42, ny);
+        ctx.lineTo(nx + 168, ny);
+        ctx.stroke();
+
+        if (Math.floor(stepPos) === i) {
+          const frac = stepPos - i;
+          ctx.fillStyle = '#8ef0c0';
+          ctx.beginPath();
+          ctx.arc(nx + 42 + frac * 126, ny, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      const lit = stepPos >= i;
+      ctx.fillStyle = lit ? 'rgba(42, 92, 68, 0.95)' : 'rgba(14, 24, 19, 0.85)';
+      ctx.strokeStyle = lit ? '#8ef0c0' : '#4a6155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(nx - 56, ny - 24, 112, 48, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = lit ? '#eef6ea' : '#8da396';
+      ctx.font = '600 14px Fredoka, system-ui, sans-serif';
+      ctx.fillText(nodes[i], nx, ny + 5);
+    }
+    ctx.restore();
   }
 
   renderOutfits(ctx, game) {

@@ -181,6 +181,7 @@ export class Game {
     this._onVisibilityChange = this._onVisibilityChange.bind(this);
     this._onCanvasPointerDown = this._onCanvasPointerDown.bind(this);
     this._onCanvasPointerMove = this._onCanvasPointerMove.bind(this);
+    this._onCanvasPointerUp = this._onCanvasPointerUp.bind(this);
     this._onWindowKeyDown = this._onWindowKeyDown.bind(this);
     this._unlockAudio = this._unlockAudio.bind(this);
   }
@@ -191,6 +192,7 @@ export class Game {
     this.input.attach();
     this.canvas.addEventListener('pointerdown', this._onCanvasPointerDown);
     this.canvas.addEventListener('pointermove', this._onCanvasPointerMove);
+    window.addEventListener('pointerup', this._onCanvasPointerUp);
     window.addEventListener('keydown', this._onWindowKeyDown);
     window.addEventListener('pointerdown', this._unlockAudio, { once: true, passive: true });
     window.addEventListener('keydown', this._unlockAudio, { once: true, passive: true });
@@ -233,6 +235,7 @@ export class Game {
     disposeRenderCaches();
     this.canvas.removeEventListener('pointerdown', this._onCanvasPointerDown);
     this.canvas.removeEventListener('pointermove', this._onCanvasPointerMove);
+    window.removeEventListener('pointerup', this._onCanvasPointerUp);
     window.removeEventListener('keydown', this._onWindowKeyDown);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
@@ -349,11 +352,20 @@ export class Game {
   }
 
   _onCanvasPointerMove(e) {
-    if (this.state !== GAME_STATES.MENU) return;
     const rect = this.canvas.getBoundingClientRect();
     const lx = ((e.clientX - rect.left) / rect.width) * LOGICAL_WIDTH;
     const ly = ((e.clientY - rect.top) / rect.height) * LOGICAL_HEIGHT;
-    this.titleScene.handlePointerMove(lx, ly);
+    if (this.state === GAME_STATES.MENU) {
+      this.titleScene.handlePointerMove(lx, ly);
+    } else if (this.state === GAME_STATES.LEVEL_SELECT) {
+      this.ui.handleTrailPointerMove(lx);
+    }
+  }
+
+  _onCanvasPointerUp() {
+    if (this.state === GAME_STATES.LEVEL_SELECT) {
+      this._trailWasDragged = this.ui.handleTrailPointerUp();
+    }
   }
 
   _onWindowKeyDown(e) {
@@ -362,6 +374,13 @@ export class Game {
         e.preventDefault();
         this.titleScene.handleKey(e.code, this);
       }
+    } else if (this.state === GAME_STATES.LEVEL_SELECT) {
+      if (this.ui.handleTrailKey(e.code, this, LEVELS)) {
+        e.preventDefault();
+      }
+    } else if (this.state === GAME_STATES.PLAYING && this.room.id === 1 && e.code === 'KeyH') {
+      this.returnState = GAME_STATES.PLAYING;
+      this.setState(GAME_STATES.HOW_TO_PLAY);
     }
   }
 
@@ -381,6 +400,9 @@ export class Game {
       this.titleScene.handlePointerMove(lx, ly);
       this.titleScene.handleTap(lx, ly, this);
       return;
+    }
+    if (this.state === GAME_STATES.LEVEL_SELECT) {
+      this.ui.handleTrailPointerDown(lx);
     }
     this.ui.handleTap(lx, ly);
   }
@@ -981,17 +1003,7 @@ export class Game {
       return;
     }
     if (this.state === GAME_STATES.HOW_TO_PLAY) {
-      this.ui.clearButtons();
-      this.ui.drawBackdrop(ctx, this.elapsed);
-      this.ui.drawArchButton(ctx, 24, 18, 110, 42, '← Back');
-      this.ui.addButton(24, 18, 110, 42, () => {
-        this.playUiClick();
-        this.setState(GAME_STATES.MENU);
-      });
-      ctx.fillStyle = '#eef6ea';
-      ctx.font = '700 28px Fredoka, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('How It Works (coming in Step 4)', LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5);
+      this.ui.renderHowToPlay(ctx, this);
       return;
     }
     if (this.state === GAME_STATES.LEVEL_SELECT) {
