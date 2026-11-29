@@ -42,11 +42,12 @@ import {
   persistSaveData,
   recordLevelCompletion
 } from './storage.js';
+import { UIManager } from './ui.js';
 
 export const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.1;
 const DEATH_DURATION = 0.4;
-const COMPLETE_DURATION = 0.85;
+const COMPLETE_CELEBRATE_DURATION = 0.65;
 const CROSSING_FLASH_DURATION = 0.25;
 const CROSSING_FREEZE_DURATION = 0.12;
 
@@ -67,16 +68,22 @@ const LEVELS = [
 
 export const GAME_STATES = {
   LOADING: 'Loading',
+  MENU: 'Menu',
+  LEVEL_SELECT: 'LevelSelect',
+  OUTFITS: 'Outfits',
+  SETTINGS: 'Settings',
+  CREDITS: 'Credits',
   PLAYING: 'Playing',
   TRANSITION: 'Transition',
   DEAD: 'Dead',
+  PAUSED: 'Paused',
   LEVEL_COMPLETE: 'LevelComplete',
-  PAUSED: 'Paused'
+  ENDING: 'Ending'
 };
 
 /**
  * Core game controller managing the fixed-timestep loop, canvas scaling,
- * orientation/visibility pausing, rule modules, edge crossings, and rendering.
+ * orientation/visibility pausing, rule modules, UI screens, and progression.
  */
 export class Game {
   /**
@@ -91,10 +98,17 @@ export class Game {
 
     this.input = new InputController(touchControls);
     this.ila = new IlaAnimator();
+    this.ui = new UIManager();
     this.save = loadSaveData();
     this.input.applyTouchSettings(this.save.settings);
 
-    this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, (this.save.unlockedLevel || 1) - 1));
+    // Stub audio adapter until Step 9 Web Audio synthesis
+    this.audio = {
+      setSettings: () => {},
+      playClick: () => {}
+    };
+
+    this.levelIndex = 0;
     this.room = createRoom(LEVELS[this.levelIndex], true);
     this.player = createPlayerState(this.room.spawn.x, this.room.spawn.y);
     this.activeRules = [];
@@ -102,9 +116,11 @@ export class Game {
     this.roomTime = 0;
     this.deathsInRoom = 0;
     this.lastCompletion = null;
+    this.celebrating = false;
     this.transition = { freezeTimer: 0, flashTimer: 0, tint: '#ffffff' };
 
     this.state = GAME_STATES.LOADING;
+    this.returnState = GAME_STATES.MENU;
     this.pausedBySystem = false;
     this.debug = false;
     this.stateTimer = 0;
@@ -129,13 +145,14 @@ export class Game {
     this._onFrame = this._onFrame.bind(this);
     this._onResize = this._onResize.bind(this);
     this._onVisibilityChange = this._onVisibilityChange.bind(this);
+    this._onCanvasPointerDown = this._onCanvasPointerDown.bind(this);
   }
 
   start() {
-    this._loadLevel(this.levelIndex);
     this._onResize();
 
     this.input.attach();
+    this.canvas.addEventListener('pointerdown', this._onCanvasPointerDown);
     window.addEventListener('resize', this._onResize);
     window.addEventListener('orientationchange', this._onResize);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
@@ -149,8 +166,7 @@ export class Game {
       this.loadProgress = total > 0 ? loaded / total : 1;
     }).then(() => {
       if (this.state === GAME_STATES.LOADING) {
-        this.state = GAME_STATES.PLAYING;
-        this.input.setTouchControlsVisible(true);
+        this.setState(GAME_STATES.MENU);
       }
     });
   }
@@ -158,9 +174,46 @@ export class Game {
   destroy() {
     cancelAnimationFrame(this.rafId);
     this.input.detach();
+    this.canvas.removeEventListener('pointerdown', this._onCanvasPointerDown);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+  }
+
+  setState(nextState) {
+    if (nextState !== GAME_STATES.SETTINGS) {
+      this.returnState = GAME_STATES.MENU;
+    }
+    this.state = nextState;
+    const showTouch =
+      nextState === GAME_STATES.PLAYING || nextState === GAME_STATES.TRANSITION;
+    this.input.setTouchControlsVisible(showTouch);
+  }
+
+  startLevel(index) {
+    this._loadLevel(index, true);
+    this.setState(GAME_STATES.PLAYING);
+  }
+
+  restartRoom() {
+    this._loadLevel(this.levelIndex, false);
+    this.setState(GAME_STATES.PLAYING);
+  }
+
+  playUiClick() {
+    this.audio.playClick();
+  }
+
+  toggleFullscreen() {
+    const doc = document;
+    const el = doc.documentElement;
+    if (!doc.fullscreenElement) {
+      if (el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      }
+    } else if (doc.exitFullscreen) {
+      doc.exitFullscreen().catch(() => {});
+    }
   }
 
   _loadLevel(index, resetDeaths = true) {
@@ -169,6 +222,7 @@ export class Game {
     this.activeRules = [];
     this.crossings = 0;
     this.roomTime = 0;
+    this.celebrating = false;
     if (resetDeaths) {
       this.deathsInRoom = 0;
     }
@@ -202,6 +256,21 @@ export class Game {
       return false;
     }
     return queryTileSolid(this.activeRules, code);
+  }
+
+  _onCanvasPointerDown(e) {
+    if (
+      this.state === GAME_STATES.PLAYING ||
+      this.state === GAME_STATES.TRANSITION ||
+      this.state === GAME_STATES.DEAD ||
+      this.state === GAME_STATES.LOADING
+    ) {
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    const lx = ((e.clientX - rect.left) / rect.width) * LOGICAL_WIDTH;
+    const ly = ((e.clientY - rect.top) / rect.height) * LOGICAL_HEIGHT;
+    this.ui.handleTap(lx, ly);
   }
 
   _onResize() {
@@ -241,6 +310,9 @@ export class Game {
   _onVisibilityChange() {
     if (document.hidden) {
       this.pausedBySystem = true;
+      if (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.TRANSITION) {
+        this.setState(GAME_STATES.PAUSED);
+      }
     } else {
       this._onResize();
       this.lastTime = performance.now();
@@ -266,22 +338,38 @@ export class Game {
     if (this.input.consumeAction('debug')) {
       this.debug = !this.debug;
     }
-    if (this.input.consumeAction('pause') && this.state !== GAME_STATES.LOADING) {
-      if (this.state === GAME_STATES.PAUSED) {
-        this.state = GAME_STATES.PLAYING;
-      } else if (this.state === GAME_STATES.PLAYING) {
-        this.state = GAME_STATES.PAUSED;
+    if (this.input.consumeAction('fullscreen')) {
+      this.toggleFullscreen();
+    }
+    if (this.input.consumeAction('mute')) {
+      this.save.settings.mute = !this.save.settings.mute;
+      persistSaveData(this.save);
+      this.audio.setSettings(this.save.settings);
+    }
+    if (this.input.consumeAction('pause')) {
+      if (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.TRANSITION) {
+        this.setState(GAME_STATES.PAUSED);
+      } else if (this.state === GAME_STATES.PAUSED) {
+        this.setState(GAME_STATES.PLAYING);
+      } else if (
+        this.state === GAME_STATES.LEVEL_SELECT ||
+        this.state === GAME_STATES.OUTFITS ||
+        this.state === GAME_STATES.SETTINGS ||
+        this.state === GAME_STATES.CREDITS
+      ) {
+        this.setState(GAME_STATES.MENU);
       }
     }
     if (
       this.input.consumeAction('restart') &&
-      (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.TRANSITION)
+      (this.state === GAME_STATES.PLAYING ||
+        this.state === GAME_STATES.TRANSITION ||
+        this.state === GAME_STATES.PAUSED)
     ) {
-      this._loadLevel(this.levelIndex, false);
-      this.state = GAME_STATES.PLAYING;
+      this.restartRoom();
     }
 
-    if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED && this.state !== GAME_STATES.LOADING) {
+    if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED) {
       this.accumulator += frameDt;
       while (this.accumulator >= FIXED_DT) {
         this._fixedUpdate(FIXED_DT);
@@ -294,16 +382,35 @@ export class Game {
 
   _fixedUpdate(dt) {
     this.elapsed += dt;
+
+    if (
+      this.state !== GAME_STATES.PLAYING &&
+      this.state !== GAME_STATES.TRANSITION &&
+      this.state !== GAME_STATES.DEAD
+    ) {
+      return;
+    }
+
     if (this.transition.flashTimer > 0) {
       this.transition.flashTimer = Math.max(0, this.transition.flashTimer - dt);
     }
 
     const gravityScale = queryGravityScale(this.activeRules);
 
+    if (this.celebrating) {
+      this.stateTimer -= dt;
+      this.ila.update(this.player, dt, gravityScale, 'celebrate');
+      if (this.stateTimer <= 0) {
+        this.celebrating = false;
+        this.setState(GAME_STATES.LEVEL_COMPLETE);
+      }
+      return;
+    }
+
     if (this.state === GAME_STATES.TRANSITION) {
       this.transition.freezeTimer -= dt;
       if (this.transition.freezeTimer <= 0) {
-        this.state = GAME_STATES.PLAYING;
+        this.setState(GAME_STATES.PLAYING);
       }
       return;
     }
@@ -312,18 +419,7 @@ export class Game {
       this.stateTimer -= dt;
       this.ila.update(this.player, dt, gravityScale, 'dead');
       if (this.stateTimer <= 0) {
-        this._loadLevel(this.levelIndex, false);
-        this.state = GAME_STATES.PLAYING;
-      }
-      return;
-    }
-
-    if (this.state === GAME_STATES.LEVEL_COMPLETE) {
-      this.stateTimer -= dt;
-      this.ila.update(this.player, dt, gravityScale, 'celebrate');
-      if (this.stateTimer <= 0) {
-        this._loadLevel(this.levelIndex + 1, true);
-        this.state = GAME_STATES.PLAYING;
+        this.restartRoom();
       }
       return;
     }
@@ -338,7 +434,6 @@ export class Game {
     const worldDt = dt * queryWorldTimeScale(this.activeRules);
     this._updateWorldEntities(worldDt);
 
-    // Check open-edge crossing
     const crossedEdge = detectEdgeCrossing(this.player, this.room.openEdges);
     if (crossedEdge) {
       this._handleEdgeCrossing(crossedEdge);
@@ -360,15 +455,14 @@ export class Game {
 
     const ok = applyEdgeWrapAndNudge(this.player, edge, this._isTileSolid);
     if (!ok) {
-      this._loadLevel(this.levelIndex, false);
-      this.state = GAME_STATES.PLAYING;
+      this.restartRoom();
       return;
     }
 
     this.transition.freezeTimer = CROSSING_FREEZE_DURATION;
     this.transition.flashTimer = CROSSING_FLASH_DURATION;
     this.transition.tint = toggledRule ? toggledRule.tint : '#ffffff';
-    this.state = GAME_STATES.TRANSITION;
+    this.setState(GAME_STATES.TRANSITION);
   }
 
   _updateWorldEntities(worldDt) {
@@ -413,7 +507,7 @@ export class Game {
       }
     }
 
-    // Thorns (~80% hitbox at bottom of tile)
+    // Thorns
     for (let i = 0; i < this.room.thorns.length; i++) {
       const t = this.room.thorns[i];
       const tCol = queryMapColumn(this.activeRules, t.col, GRID_COLS);
@@ -423,7 +517,7 @@ export class Game {
       }
     }
 
-    // Drones (~80% of 40x32 -> 32x24)
+    // Drones
     for (let i = 0; i < this.room.drones.length; i++) {
       const d = this.room.drones[i];
       const dx = queryMapX(this.activeRules, d.x);
@@ -433,7 +527,7 @@ export class Game {
       }
     }
 
-    // Lasers (active beam)
+    // Lasers
     for (let i = 0; i < this.room.lasers.length; i++) {
       const l = this.room.lasers[i];
       if (!l.on) continue;
@@ -453,7 +547,7 @@ export class Game {
       }
     }
 
-    // Collectible ring tokens (24x24 -> ~19x19 hitbox)
+    // Collectible ring tokens
     for (let i = 0; i < this.room.rings.length; i++) {
       const r = this.room.rings[i];
       if (r.collected) continue;
@@ -465,7 +559,7 @@ export class Game {
       }
     }
 
-    // Exit arch (~80% of 60x90 -> 48x72)
+    // Exit arch
     const exCol = queryMapColumn(this.activeRules, this.room.exit.col, GRID_COLS);
     const ceilingAttached =
       this.room.exit.row > 0 &&
@@ -490,14 +584,14 @@ export class Game {
         par: this.room.par,
         time: this.roomTime
       };
-      this.state = GAME_STATES.LEVEL_COMPLETE;
-      this.stateTimer = COMPLETE_DURATION;
+      this.celebrating = true;
+      this.stateTimer = COMPLETE_CELEBRATE_DURATION;
     }
   }
 
   _triggerDeath() {
     this.deathsInRoom += 1;
-    this.state = GAME_STATES.DEAD;
+    this.setState(GAME_STATES.DEAD);
     this.stateTimer = DEATH_DURATION;
     this.player.vx = 0;
     this.player.vy = 0;
@@ -508,6 +602,30 @@ export class Game {
 
     if (this.state === GAME_STATES.LOADING) {
       this._renderLoading(ctx);
+      return;
+    }
+    if (this.state === GAME_STATES.MENU) {
+      this.ui.renderMenu(ctx, this);
+      return;
+    }
+    if (this.state === GAME_STATES.LEVEL_SELECT) {
+      this.ui.renderLevelSelect(ctx, this, LEVELS);
+      return;
+    }
+    if (this.state === GAME_STATES.OUTFITS) {
+      this.ui.renderOutfits(ctx, this);
+      return;
+    }
+    if (this.state === GAME_STATES.SETTINGS) {
+      this.ui.renderSettings(ctx, this);
+      return;
+    }
+    if (this.state === GAME_STATES.CREDITS) {
+      this.ui.renderCredits(ctx, this);
+      return;
+    }
+    if (this.state === GAME_STATES.ENDING) {
+      this.ui.renderEnding(ctx, this);
       return;
     }
 
@@ -522,20 +640,10 @@ export class Game {
       debug: this.debug
     });
 
-    if (this.state === GAME_STATES.LEVEL_COMPLETE) {
-      ctx.fillStyle = 'rgba(11, 20, 16, 0.45)';
-      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-      ctx.fillStyle = '#8ef0c0';
-      ctx.font = '700 32px Fredoka, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`Room ${this.room.id} Clear!`, LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.45);
-    } else if (this.state === GAME_STATES.PAUSED) {
-      ctx.fillStyle = 'rgba(11, 20, 16, 0.55)';
-      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-      ctx.fillStyle = '#eef6ea';
-      ctx.font = '700 32px Fredoka, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Paused', LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5);
+    if (this.state === GAME_STATES.PAUSED) {
+      this.ui.renderPauseOverlay(ctx, this);
+    } else if (this.state === GAME_STATES.LEVEL_COMPLETE) {
+      this.ui.renderLevelComplete(ctx, this, LEVELS.length);
     }
   }
 
