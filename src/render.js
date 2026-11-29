@@ -31,6 +31,9 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     crossings = 0,
     elapsed = 0,
     transition = null,
+    outfit = 'ila',
+    lanternColor = '#ffd97d',
+    deathsInRoom = 0,
     debug = false
   } = options;
 
@@ -195,11 +198,27 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     ctx.restore();
   }
 
+  // Collectible ring tokens (24x24)
+  for (let i = 0; i < room.rings.length; i++) {
+    const r = room.rings[i];
+    if (r.collected) continue;
+    const rCol = queryMapColumn(activeRules, r.col, GRID_COLS);
+    const bob = Math.sin(elapsed * 4 + i) * 3;
+    drawAsset(
+      ctx,
+      'props/ring',
+      rCol * TILE_SIZE + 3,
+      r.row * TILE_SIZE + 3 + bob,
+      24,
+      24
+    );
+  }
+
   // Open edge mist curtains & closed edge borders
   drawEdgeCurtains(ctx, room, elapsed);
 
   // Ila
-  ila.draw(ctx, player, gravityScale);
+  ila.draw(ctx, player, gravityScale, outfit, lanternColor);
 
   // Rule overlays
   drawRuleOverlays(ctx, activeRules);
@@ -225,6 +244,28 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   ctx.fillText(`Room ${room.id}: ${room.name}  •  Crossings ${crossings}/${room.par}`, 26, 31);
 
   drawRuleChips(ctx, activeRules, 14, 48);
+
+  // Show hint banner after 3 deaths in the room
+  if (deathsInRoom >= 3 && room.hint) {
+    ctx.save();
+    ctx.font = '600 14px Fredoka, system-ui, sans-serif';
+    const textW = Math.min(LOGICAL_WIDTH - 80, ctx.measureText(room.hint).width + 36);
+    const hx = (LOGICAL_WIDTH - textW) * 0.5;
+    const hy = LOGICAL_HEIGHT - 46;
+    ctx.fillStyle = 'rgba(11, 20, 16, 0.84)';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(hx, hy, textW, 32, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff5cc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(room.hint, LOGICAL_WIDTH * 0.5, hy + 16);
+    ctx.restore();
+  }
 
   if (debug) {
     renderDebugOverlay(ctx, room, player, ila, activeRules);

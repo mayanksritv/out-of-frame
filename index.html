@@ -139,11 +139,22 @@
         pointer-events: auto;
       }
 
+      #touch-controls.left-handed .touch-group-left {
+        left: auto;
+        right: calc(16px + var(--safe-right));
+      }
+
+      #touch-controls.left-handed .touch-group-right {
+        right: auto;
+        left: calc(16px + var(--safe-left));
+      }
+
       .touch-btn {
-        width: 72px;
-        height: 72px;
+        width: calc(72px * var(--touch-scale, 1));
+        height: calc(72px * var(--touch-scale, 1));
         min-width: 64px;
         min-height: 64px;
+        opacity: var(--touch-opacity, 0.75);
         border-radius: 50%;
         border: 2px solid rgba(142, 240, 192, 0.55);
         background: rgba(15, 32, 25, 0.55);

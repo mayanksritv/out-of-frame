@@ -87,6 +87,17 @@ export class InputController {
   }
 
   /**
+   * Apply touch button size, opacity, and left-handed layout settings.
+   * @param {{ touchSize?: number, touchOpacity?: number, leftHanded?: boolean }} settings
+   */
+  applyTouchSettings(settings) {
+    if (!this.touchRoot || !settings) return;
+    this.touchRoot.style.setProperty('--touch-scale', String(settings.touchSize ?? 1));
+    this.touchRoot.style.setProperty('--touch-opacity', String(settings.touchOpacity ?? 0.75));
+    this.touchRoot.classList.toggle('left-handed', Boolean(settings.leftHanded));
+  }
+
+  /**
    * Read current movement/jump input for one fixed-timestep tick.
    * @returns {{ moveX: number, jumpHeld: boolean, jumpPressed: boolean, jumpReleased: boolean }}
    */

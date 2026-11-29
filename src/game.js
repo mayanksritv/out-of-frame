@@ -36,6 +36,12 @@ import {
   toggleRuleForEdge
 } from './realities.js';
 import { renderRoom } from './render.js';
+import {
+  getLanternColorHex,
+  loadSaveData,
+  persistSaveData,
+  recordLevelCompletion
+} from './storage.js';
 
 export const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.1;
@@ -85,12 +91,17 @@ export class Game {
 
     this.input = new InputController(touchControls);
     this.ila = new IlaAnimator();
+    this.save = loadSaveData();
+    this.input.applyTouchSettings(this.save.settings);
 
-    this.levelIndex = 0;
+    this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, (this.save.unlockedLevel || 1) - 1));
     this.room = createRoom(LEVELS[this.levelIndex], true);
     this.player = createPlayerState(this.room.spawn.x, this.room.spawn.y);
     this.activeRules = [];
     this.crossings = 0;
+    this.roomTime = 0;
+    this.deathsInRoom = 0;
+    this.lastCompletion = null;
     this.transition = { freezeTimer: 0, flashTimer: 0, tint: '#ffffff' };
 
     this.state = GAME_STATES.LOADING;
@@ -152,11 +163,15 @@ export class Game {
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
   }
 
-  _loadLevel(index) {
+  _loadLevel(index, resetDeaths = true) {
     this.levelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
     this.room = createRoom(LEVELS[this.levelIndex], true);
     this.activeRules = [];
     this.crossings = 0;
+    this.roomTime = 0;
+    if (resetDeaths) {
+      this.deathsInRoom = 0;
+    }
     this.transition.freezeTimer = 0;
     this.transition.flashTimer = 0;
 
@@ -262,7 +277,7 @@ export class Game {
       this.input.consumeAction('restart') &&
       (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.TRANSITION)
     ) {
-      this._loadLevel(this.levelIndex);
+      this._loadLevel(this.levelIndex, false);
       this.state = GAME_STATES.PLAYING;
     }
 
@@ -297,7 +312,7 @@ export class Game {
       this.stateTimer -= dt;
       this.ila.update(this.player, dt, gravityScale, 'dead');
       if (this.stateTimer <= 0) {
-        this._loadLevel(this.levelIndex);
+        this._loadLevel(this.levelIndex, false);
         this.state = GAME_STATES.PLAYING;
       }
       return;
@@ -307,12 +322,13 @@ export class Game {
       this.stateTimer -= dt;
       this.ila.update(this.player, dt, gravityScale, 'celebrate');
       if (this.stateTimer <= 0) {
-        this._loadLevel(this.levelIndex + 1);
+        this._loadLevel(this.levelIndex + 1, true);
         this.state = GAME_STATES.PLAYING;
       }
       return;
     }
 
+    this.roomTime += dt;
     const rawInput = this.input.readFrameInput();
     const mappedInput = queryInputMap(this.activeRules, rawInput);
 
@@ -344,7 +360,7 @@ export class Game {
 
     const ok = applyEdgeWrapAndNudge(this.player, edge, this._isTileSolid);
     if (!ok) {
-      this._loadLevel(this.levelIndex);
+      this._loadLevel(this.levelIndex, false);
       this.state = GAME_STATES.PLAYING;
       return;
     }
@@ -437,6 +453,18 @@ export class Game {
       }
     }
 
+    // Collectible ring tokens (24x24 -> ~19x19 hitbox)
+    for (let i = 0; i < this.room.rings.length; i++) {
+      const r = this.room.rings[i];
+      if (r.collected) continue;
+      const rCol = queryMapColumn(this.activeRules, r.col, GRID_COLS);
+      if (aabbOverlap(p.x, p.y, p.w, p.h, rCol * TILE_SIZE + 5, r.row * TILE_SIZE + 5, 20, 20)) {
+        r.collected = true;
+        this.save.shards += 1;
+        persistSaveData(this.save);
+      }
+    }
+
     // Exit arch (~80% of 60x90 -> 48x72)
     const exCol = queryMapColumn(this.activeRules, this.room.exit.col, GRID_COLS);
     const ceilingAttached =
@@ -449,12 +477,26 @@ export class Game {
       : (this.room.exit.row + 1) * TILE_SIZE - 72;
 
     if (aabbOverlap(p.x, p.y, p.w, p.h, exX, exY, 48, 72)) {
+      const result = recordLevelCompletion(
+        this.save,
+        this.room.id,
+        this.crossings,
+        this.room.par,
+        this.roomTime
+      );
+      this.lastCompletion = {
+        ...result,
+        crossings: this.crossings,
+        par: this.room.par,
+        time: this.roomTime
+      };
       this.state = GAME_STATES.LEVEL_COMPLETE;
       this.stateTimer = COMPLETE_DURATION;
     }
   }
 
   _triggerDeath() {
+    this.deathsInRoom += 1;
     this.state = GAME_STATES.DEAD;
     this.stateTimer = DEATH_DURATION;
     this.player.vx = 0;
@@ -474,6 +516,9 @@ export class Game {
       crossings: this.crossings,
       elapsed: this.elapsed,
       transition: this.transition,
+      outfit: this.save.selectedOutfit,
+      lanternColor: getLanternColorHex(this.save),
+      deathsInRoom: this.deathsInRoom,
       debug: this.debug
     });
 
