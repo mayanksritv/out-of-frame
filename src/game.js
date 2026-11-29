@@ -1,52 +1,37 @@
-import { ASSET_MANIFEST, drawAsset, loadAssets } from './assets.js';
+import { ASSET_MANIFEST, loadAssets } from './assets.js';
 import { IlaAnimator } from './ila.js';
 import { InputController } from './input.js';
+import { createRoom, getTileAt } from './level.js';
+import level01 from './levels/level01.json' with { type: 'json' };
+import level02 from './levels/level02.json' with { type: 'json' };
 import {
+  aabbOverlap,
   createPlayerState,
-  GRID_COLS,
-  GRID_ROWS,
-  PLAYER_HEIGHT,
-  PLAYER_WIDTH,
+  LOGICAL_HEIGHT,
+  LOGICAL_WIDTH,
   stepPlayer,
   TILE_SIZE
 } from './physics.js';
+import { renderRoom } from './render.js';
 
-export const LOGICAL_WIDTH = 960;
-export const LOGICAL_HEIGHT = 540;
 export const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.1;
+const DEATH_DURATION = 0.4;
+const COMPLETE_DURATION = 0.85;
+
+const LEVELS = [level01, level02];
 
 export const GAME_STATES = {
   LOADING: 'Loading',
   PLAYING: 'Playing',
+  DEAD: 'Dead',
+  LEVEL_COMPLETE: 'LevelComplete',
   PAUSED: 'Paused'
 };
 
-// Step 2 test room (32x18 tiles) to verify physics, collisions, and Ila's sprite states
-const TEST_ROOM = [
-  '################################',
-  '#..............................#',
-  '#..............................#',
-  '#..............................#',
-  '#..............................#',
-  '#..............####............#',
-  '#..............................#',
-  '#.......###...........###......#',
-  '#..............................#',
-  '#...................###........#',
-  '#..............................#',
-  '#............####..............#',
-  '#..............................#',
-  '#......###.............###.....#',
-  '#..............................#',
-  '#..............................#',
-  '#..P..............##...........#',
-  '################################'
-];
-
 /**
  * Core game controller managing the fixed-timestep loop, canvas scaling,
- * orientation/visibility pausing, input, and Step 2 test room.
+ * orientation/visibility pausing, level loading, death/restart, and rendering.
  */
 export class Game {
   /**
@@ -61,22 +46,23 @@ export class Game {
 
     this.input = new InputController(touchControls);
     this.ila = new IlaAnimator();
-    this.spawnX = 3 * TILE_SIZE + (TILE_SIZE - PLAYER_WIDTH) * 0.5;
-    this.spawnY = 16 * TILE_SIZE + (TILE_SIZE - PLAYER_HEIGHT);
-    this.player = createPlayerState(this.spawnX, this.spawnY);
+
+    this.levelIndex = 0;
+    this.room = createRoom(LEVELS[this.levelIndex], true);
+    this.player = createPlayerState(this.room.spawn.x, this.room.spawn.y);
 
     this.state = GAME_STATES.LOADING;
     this.pausedBySystem = false;
     this.debug = false;
+    this.stateTimer = 0;
 
     this.loadProgress = 0;
     this.loadedCount = 0;
     this.totalCount = Object.keys(ASSET_MANIFEST).length;
 
-    // Timing & performance metrics (no per-frame allocations)
+    // Timing & performance metrics
     this.lastTime = 0;
     this.accumulator = 0;
-    this.fixedTicks = 0;
     this.elapsed = 0;
     this.fps = 60;
     this.fpsFrames = 0;
@@ -93,8 +79,7 @@ export class Game {
   }
 
   start() {
-    this._findSpawn();
-    this._resetPlayer();
+    this._loadLevel(this.levelIndex);
     this._onResize();
 
     this.input.attach();
@@ -125,22 +110,11 @@ export class Game {
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
   }
 
-  _findSpawn() {
-    for (let row = 0; row < GRID_ROWS; row++) {
-      const line = TEST_ROOM[row];
-      for (let col = 0; col < GRID_COLS; col++) {
-        if (line[col] === 'P') {
-          this.spawnX = col * TILE_SIZE + (TILE_SIZE - PLAYER_WIDTH) * 0.5;
-          this.spawnY = (row + 1) * TILE_SIZE - PLAYER_HEIGHT;
-          return;
-        }
-      }
-    }
-  }
-
-  _resetPlayer() {
-    this.player.x = this.spawnX;
-    this.player.y = this.spawnY;
+  _loadLevel(index) {
+    this.levelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
+    this.room = createRoom(LEVELS[this.levelIndex], true);
+    this.player.x = this.room.spawn.x;
+    this.player.y = this.room.spawn.y;
     this.player.vx = 0;
     this.player.vy = 0;
     this.player.facing = 1;
@@ -148,13 +122,23 @@ export class Game {
     this.player.coyoteTimer = 0;
     this.player.jumpBufferTimer = 0;
     this.ila.reset();
+    this.stateTimer = 0;
   }
 
   _isTileSolid(tx, ty) {
-    if (tx < 0 || tx >= GRID_COLS || ty < 0 || ty >= GRID_ROWS) {
-      return true;
+    const code = getTileAt(this.room, tx, ty);
+    if (code === '#' || code === 'S') return true;
+    if (code === 'T') {
+      for (let i = 0; i < this.room.gates.length; i++) {
+        const g = this.room.gates[i];
+        if (!g.open) {
+          for (let j = 0; j < g.tiles.length; j++) {
+            if (g.tiles[j][0] === tx && g.tiles[j][1] === ty) return true;
+          }
+        }
+      }
     }
-    return TEST_ROOM[ty][tx] === '#';
+    return false;
   }
 
   _onResize() {
@@ -220,14 +204,17 @@ export class Game {
       this.debug = !this.debug;
     }
     if (this.input.consumeAction('pause') && this.state !== GAME_STATES.LOADING) {
-      this.state =
-        this.state === GAME_STATES.PAUSED ? GAME_STATES.PLAYING : GAME_STATES.PAUSED;
+      if (this.state === GAME_STATES.PAUSED) {
+        this.state = GAME_STATES.PLAYING;
+      } else if (this.state === GAME_STATES.PLAYING) {
+        this.state = GAME_STATES.PAUSED;
+      }
     }
     if (this.input.consumeAction('restart') && this.state === GAME_STATES.PLAYING) {
-      this._resetPlayer();
+      this._loadLevel(this.levelIndex);
     }
 
-    if (!this.pausedBySystem && this.state === GAME_STATES.PLAYING) {
+    if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED && this.state !== GAME_STATES.LOADING) {
       this.accumulator += frameDt;
       while (this.accumulator >= FIXED_DT) {
         this._fixedUpdate(FIXED_DT);
@@ -240,11 +227,102 @@ export class Game {
 
   _fixedUpdate(dt) {
     this.elapsed += dt;
-    this.fixedTicks += 1;
+
+    if (this.state === GAME_STATES.DEAD) {
+      this.stateTimer -= dt;
+      this.ila.update(this.player, dt, 1, 'dead');
+      if (this.stateTimer <= 0) {
+        this._loadLevel(this.levelIndex);
+        this.state = GAME_STATES.PLAYING;
+      }
+      return;
+    }
+
+    if (this.state === GAME_STATES.LEVEL_COMPLETE) {
+      this.stateTimer -= dt;
+      this.ila.update(this.player, dt, 1, 'celebrate');
+      if (this.stateTimer <= 0) {
+        this._loadLevel(this.levelIndex + 1);
+        this.state = GAME_STATES.PLAYING;
+      }
+      return;
+    }
 
     const frameInput = this.input.readFrameInput();
     stepPlayer(this.player, frameInput, dt, this._isTileSolid, 1);
     this.ila.update(this.player, dt, 1, 'playing');
+
+    this._updateWorldEntities(dt);
+    this._checkInteractions();
+  }
+
+  _updateWorldEntities(dt) {
+    for (let i = 0; i < this.room.drones.length; i++) {
+      const d = this.room.drones[i];
+      const targetX = d.dir > 0 ? d.x2 : d.x1;
+      const targetY = d.dir > 0 ? d.y2 : d.y1;
+      const dx = targetX - d.x;
+      const dy = targetY - d.y;
+      const dist = Math.hypot(dx, dy);
+      const step = d.speed * dt;
+      if (dist <= step) {
+        d.x = targetX;
+        d.y = targetY;
+        d.dir *= -1;
+      } else if (dist > 0) {
+        d.x += (dx / dist) * step;
+        d.y += (dy / dist) * step;
+      }
+    }
+  }
+
+  _checkInteractions() {
+    const p = this.player;
+
+    // Buttons
+    for (let i = 0; i < this.room.gates.length; i++) {
+      const g = this.room.gates[i];
+      if (!g.open) {
+        const bx = g.button[0] * TILE_SIZE + 3;
+        const by = (g.button[1] + 1) * TILE_SIZE - 14;
+        if (aabbOverlap(p.x, p.y, p.w, p.h, bx, by, 24, 14)) {
+          g.open = true;
+        }
+      }
+    }
+
+    // Thorns (~80% hitbox at bottom of tile)
+    for (let i = 0; i < this.room.thorns.length; i++) {
+      const t = this.room.thorns[i];
+      if (aabbOverlap(p.x, p.y, p.w, p.h, t.col * TILE_SIZE + 3, t.row * TILE_SIZE + 10, 24, 20)) {
+        this._triggerDeath();
+        return;
+      }
+    }
+
+    // Drones (~80% of 40x32 -> 32x24)
+    for (let i = 0; i < this.room.drones.length; i++) {
+      const d = this.room.drones[i];
+      if (aabbOverlap(p.x, p.y, p.w, p.h, d.x - 16, d.y - 12, 32, 24)) {
+        this._triggerDeath();
+        return;
+      }
+    }
+
+    // Exit arch (~80% of 60x90 -> 48x72)
+    const exX = this.room.exit.col * TILE_SIZE + TILE_SIZE * 0.5 - 24;
+    const exY = (this.room.exit.row + 1) * TILE_SIZE - 72;
+    if (aabbOverlap(p.x, p.y, p.w, p.h, exX, exY, 48, 72)) {
+      this.state = GAME_STATES.LEVEL_COMPLETE;
+      this.stateTimer = COMPLETE_DURATION;
+    }
+  }
+
+  _triggerDeath() {
+    this.state = GAME_STATES.DEAD;
+    this.stateTimer = DEATH_DURATION;
+    this.player.vx = 0;
+    this.player.vy = 0;
   }
 
   _render() {
@@ -255,44 +333,25 @@ export class Game {
       return;
     }
 
-    drawAsset(ctx, 'bg/far', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    drawAsset(ctx, 'bg/mid', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    drawAsset(ctx, 'bg/near', 0, LOGICAL_HEIGHT - 180, LOGICAL_WIDTH, 180);
+    renderRoom(ctx, this.room, this.player, this.ila, {
+      gravityScale: 1,
+      debug: this.debug
+    });
 
-    // Draw test room tiles
-    for (let row = 0; row < GRID_ROWS; row++) {
-      const line = TEST_ROOM[row];
-      for (let col = 0; col < GRID_COLS; col++) {
-        if (line[col] === '#') {
-          drawAsset(ctx, 'tiles/solid', col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-        }
-      }
-    }
-
-    // Draw Ila
-    this.ila.draw(ctx, this.player, 1);
-
-    // Subtle test-room hint bar
-    ctx.fillStyle = 'rgba(11, 20, 16, 0.72)';
-    ctx.beginPath();
-    ctx.roundRect(14, 10, 420, 30, 10);
-    ctx.fill();
-    ctx.fillStyle = '#dceee2';
-    ctx.font = '600 13px Fredoka, system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('Test Room  |  Move: A/D or Arrows  Jump: Space/W/Up  Reset: R', 24, 29);
-
-    if (this.state === GAME_STATES.PAUSED) {
+    if (this.state === GAME_STATES.LEVEL_COMPLETE) {
+      ctx.fillStyle = 'rgba(11, 20, 16, 0.45)';
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      ctx.fillStyle = '#8ef0c0';
+      ctx.font = '700 32px Fredoka, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Room ${this.room.id} Clear!`, LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.45);
+    } else if (this.state === GAME_STATES.PAUSED) {
       ctx.fillStyle = 'rgba(11, 20, 16, 0.55)';
       ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
       ctx.fillStyle = '#eef6ea';
       ctx.font = '700 32px Fredoka, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('Paused', LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5);
-    }
-
-    if (this.debug) {
-      this._renderDebug(ctx);
     }
   }
 
@@ -342,58 +401,5 @@ export class Game {
       cx,
       barY + 38
     );
-  }
-
-  _renderDebug(ctx) {
-    ctx.save();
-    // Tile grid
-    ctx.strokeStyle = 'rgba(142, 240, 192, 0.12)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= LOGICAL_WIDTH; x += TILE_SIZE) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, LOGICAL_HEIGHT);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= LOGICAL_HEIGHT; y += TILE_SIZE) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(LOGICAL_WIDTH, y);
-      ctx.stroke();
-    }
-
-    // Player hitbox
-    ctx.strokeStyle = '#ff6b6b';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(this.player.x, this.player.y, this.player.w, this.player.h);
-
-    // Metrics panel
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
-    ctx.fillRect(12, 48, 280, 108);
-    ctx.fillStyle = '#8ef0c0';
-    ctx.font = '12px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`FPS: ${this.fps}  DPR: ${this.dpr}`, 22, 68);
-    ctx.fillText(
-      `Pos: (${this.player.x.toFixed(1)}, ${this.player.y.toFixed(1)})`,
-      22,
-      86
-    );
-    ctx.fillText(
-      `Vel: (${this.player.vx.toFixed(1)}, ${this.player.vy.toFixed(1)})`,
-      22,
-      104
-    );
-    ctx.fillText(
-      `Grounded: ${this.player.grounded}  Frame: ${this.ila.currentFrame}`,
-      22,
-      122
-    );
-    ctx.fillText(
-      `Coyote: ${this.player.coyoteTimer.toFixed(2)}  Buffer: ${this.player.jumpBufferTimer.toFixed(2)}`,
-      22,
-      140
-    );
-    ctx.restore();
   }
 }

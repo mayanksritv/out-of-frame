@@ -6,6 +6,8 @@
 export const TILE_SIZE = 30;
 export const GRID_COLS = 32;
 export const GRID_ROWS = 18;
+export const LOGICAL_WIDTH = GRID_COLS * TILE_SIZE;
+export const LOGICAL_HEIGHT = GRID_ROWS * TILE_SIZE;
 
 export const PLAYER_WIDTH = 20;
 export const PLAYER_HEIGHT = 26;
@@ -193,4 +195,11 @@ export function overlapsSolid(box, isSolid) {
     }
   }
   return false;
+}
+
+/**
+ * Axis-aligned bounding box overlap test.
+ */
+export function aabbOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
