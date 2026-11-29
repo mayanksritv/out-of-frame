@@ -6,13 +6,19 @@
  */
 
 export class AudioEngine {
-  constructor(settings = { masterVolume: 0.9, mute: false }) {
+  constructor(settings = { masterVolume: 0.9, musicVolume: 0.8, sfxVolume: 0.9, mute: false }) {
     this.ctx = null;
     this.master = null;
+    this.sfxGain = null;
+    this.muffleFilter = null;
     this.bgm = null;
     this.padStarted = false;
     this.volume = settings.masterVolume ?? 0.9;
+    this.musicVolume = settings.musicVolume ?? 0.8;
+    this.sfxVolume = settings.sfxVolume ?? 0.9;
     this.mute = Boolean(settings.mute);
+    this.paused = false;
+    this.tabHidden = false;
   }
 
   unlock() {
@@ -22,24 +28,66 @@ export class AudioEngine {
 
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      this.muffleFilter = this.ctx.createBiquadFilter();
+      this.muffleFilter.type = 'lowpass';
+      this.muffleFilter.frequency.value = 18000;
+
       this.master = this.ctx.createGain();
-      this._applyGain();
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.connect(this.muffleFilter);
+      this.muffleFilter.connect(this.master);
       this.master.connect(this.ctx.destination);
+      this._applyGain();
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.tabHidden) {
       this.ctx.resume().catch(() => {});
     }
     if (!this.padStarted) {
       this._startAmbientPad();
-    } else if (this.bgm && !this.mute && this.bgm.paused) {
+    } else if (this.bgm && !this.mute && !this.tabHidden && this.bgm.paused) {
       this.bgm.play().catch(() => {});
     }
   }
 
   setSettings(settings) {
     this.volume = settings.masterVolume ?? this.volume;
+    this.musicVolume = settings.musicVolume ?? this.musicVolume;
+    this.sfxVolume = settings.sfxVolume ?? this.sfxVolume;
     this.mute = Boolean(settings.mute);
     this._applyGain();
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (this.muffleFilter && this.ctx) {
+      this.muffleFilter.frequency.setTargetAtTime(
+        this.paused ? 460 : 18000,
+        this.ctx.currentTime,
+        0.06
+      );
+    }
+    if (this.bgm) {
+      const mVol = this.mute ? 0 : this.volume * this.musicVolume * (this.paused ? 0.22 : 0.55);
+      this.bgm.volume = Math.max(0, Math.min(1, mVol));
+    }
+  }
+
+  setTabHidden(hidden) {
+    this.tabHidden = Boolean(hidden);
+    if (this.ctx) {
+      if (this.tabHidden && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      } else if (!this.tabHidden && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+    if (this.bgm) {
+      if (this.tabHidden && !this.bgm.paused) {
+        this.bgm.pause();
+      } else if (!this.tabHidden && !this.mute && this.padStarted && this.bgm.paused) {
+        this.bgm.play().catch(() => {});
+      }
+    }
   }
 
   _applyGain() {
@@ -47,11 +95,15 @@ export class AudioEngine {
     if (this.master && this.ctx) {
       this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.02);
     }
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(Math.max(0, Math.min(1, this.sfxVolume)), this.ctx.currentTime, 0.02);
+    }
     if (this.bgm) {
-      this.bgm.volume = Math.max(0, Math.min(1, target * 0.55));
-      if (this.mute && !this.bgm.paused) {
+      const mVol = target * this.musicVolume * (this.paused ? 0.22 : 0.55);
+      this.bgm.volume = Math.max(0, Math.min(1, mVol));
+      if ((this.mute || this.tabHidden) && !this.bgm.paused) {
         this.bgm.pause();
-      } else if (!this.mute && this.bgm.paused && this.padStarted) {
+      } else if (!this.mute && !this.tabHidden && this.bgm.paused && this.padStarted) {
         this.bgm.play().catch(() => {});
       }
     }
@@ -63,15 +115,15 @@ export class AudioEngine {
     const bgm = new Audio('./assets/audio/bgm.mp3');
     bgm.loop = true;
     bgm.preload = 'auto';
-    bgm.volume = this.mute ? 0 : Math.max(0, Math.min(1, this.volume * 0.55));
+    bgm.volume = this.mute ? 0 : Math.max(0, Math.min(1, this.volume * this.musicVolume * 0.55));
     this.bgm = bgm;
-    if (!this.mute) {
+    if (!this.mute && !this.tabHidden) {
       bgm.play().catch(() => {});
     }
   }
 
   _tone(freqStart, freqEnd, duration, type = 'sine', gainPeak = 0.26) {
-    if (!this.ctx || !this.master || this.mute) return;
+    if (!this.ctx || !this.sfxGain || this.mute || this.tabHidden) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -87,7 +139,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(g);
-    g.connect(this.master);
+    g.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
@@ -119,6 +171,18 @@ export class AudioEngine {
 
   playClick() {
     this._tone(620, 480, 0.045, 'sine', 0.18);
+  }
+
+  playHover() {
+    this._tone(740, 780, 0.025, 'sine', 0.09);
+  }
+
+  playBack() {
+    this._tone(420, 290, 0.07, 'sine', 0.14);
+  }
+
+  playRing() {
+    this._tone(784, 1175, 0.18, 'sine', 0.22);
   }
 
   /**

@@ -61,6 +61,13 @@ export function computeRings(crossings, par) {
 
 export function loadSaveData() {
   const defaults = createDefaultSave();
+  if (
+    typeof window !== 'undefined' &&
+    window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    defaults.settings.reducedMotion = true;
+  }
   try {
     if (typeof localStorage === 'undefined') return defaults;
     const raw = localStorage.getItem(STORAGE_KEY);

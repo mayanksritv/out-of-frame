@@ -27,6 +27,7 @@ export class UIManager {
     this.trailDragging = false;
     this.trailDragStartX = 0;
     this.trailDragMoved = false;
+    this.focusIndex = -1;
   }
 
   clearButtons() {
@@ -34,7 +35,42 @@ export class UIManager {
   }
 
   addButton(x, y, w, h, onClick) {
+    const idx = this.buttons.length;
     this.buttons.push({ x, y, w, h, onClick });
+    return idx;
+  }
+
+  handleUiKey(code, game) {
+    if (this.buttons.length === 0) return false;
+    if (code === 'Tab' || code === 'ArrowDown' || code === 'ArrowRight') {
+      this.focusIndex = (this.focusIndex + 1) % this.buttons.length;
+      game.audio.playHover();
+      return true;
+    }
+    if (code === 'ArrowUp' || code === 'ArrowLeft') {
+      this.focusIndex = (this.focusIndex - 1 + this.buttons.length) % this.buttons.length;
+      game.audio.playHover();
+      return true;
+    }
+    if (code === 'Enter' || code === 'Space') {
+      const idx = this.focusIndex >= 0 && this.focusIndex < this.buttons.length ? this.focusIndex : 0;
+      this.buttons[idx].onClick();
+      return true;
+    }
+    return false;
+  }
+
+  drawFocusRings(ctx) {
+    if (this.focusIndex < 0 || this.focusIndex >= this.buttons.length) return;
+    const b = this.buttons[this.focusIndex];
+    ctx.save();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.roundRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, 16);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /**
@@ -682,19 +718,37 @@ export class UIManager {
 
     const s = game.save.settings;
 
-    // Left column: settings controls
+    // Left column: settings controls (9 compact rows)
     const rows = [
       {
-        label: `Volume: ${Math.round(s.masterVolume * 100)}%`,
-        btn: s.masterVolume >= 0.99 ? 'Reset' : '+10%',
+        label: `Master: ${Math.round((s.masterVolume ?? 0.9) * 100)}%`,
+        btn: (s.masterVolume ?? 0.9) >= 0.99 ? 'Reset' : '+10%',
         onClick: () => {
-          s.masterVolume = s.masterVolume >= 0.99 ? 0.1 : Number((s.masterVolume + 0.1).toFixed(1));
+          s.masterVolume = (s.masterVolume ?? 0.9) >= 0.99 ? 0.2 : Number(((s.masterVolume ?? 0.9) + 0.1).toFixed(1));
           persistSaveData(game.save);
           game.audio.setSettings(s);
         }
       },
       {
-        label: 'Sound Mute',
+        label: `Music: ${Math.round((s.musicVolume ?? 0.8) * 100)}%`,
+        btn: (s.musicVolume ?? 0.8) >= 0.99 ? 'Reset' : '+20%',
+        onClick: () => {
+          s.musicVolume = (s.musicVolume ?? 0.8) >= 0.99 ? 0 : Number(((s.musicVolume ?? 0.8) + 0.2).toFixed(1));
+          persistSaveData(game.save);
+          game.audio.setSettings(s);
+        }
+      },
+      {
+        label: `Effects: ${Math.round((s.sfxVolume ?? 0.9) * 100)}%`,
+        btn: (s.sfxVolume ?? 0.9) >= 0.99 ? 'Reset' : '+20%',
+        onClick: () => {
+          s.sfxVolume = (s.sfxVolume ?? 0.9) >= 0.99 ? 0 : Number(((s.sfxVolume ?? 0.9) + 0.2).toFixed(1));
+          persistSaveData(game.save);
+          game.audio.setSettings(s);
+        }
+      },
+      {
+        label: 'Mute All',
         btn: s.mute ? 'Muted' : 'On',
         active: !s.mute,
         onClick: () => {
@@ -709,6 +763,17 @@ export class UIManager {
         active: s.reducedMotion,
         onClick: () => {
           s.reducedMotion = !s.reducedMotion;
+          persistSaveData(game.save);
+        }
+      },
+      {
+        label: 'Particle & Ray Quality',
+        btn: (s.qualityMode || 'auto').toUpperCase(),
+        onClick: () => {
+          const order = ['auto', 'high', 'low'];
+          const next = order[(order.indexOf(s.qualityMode || 'auto') + 1) % order.length];
+          s.qualityMode = next;
+          game.quality.setMode(next);
           persistSaveData(game.save);
         }
       },
@@ -744,23 +809,23 @@ export class UIManager {
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      const y = 88 + i * 64;
-      ctx.fillStyle = 'rgba(18, 38, 28, 0.84)';
+      const y = 76 + i * 48;
+      ctx.fillStyle = 'rgba(18, 38, 28, 0.88)';
       ctx.strokeStyle = '#365846';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(44, y, 420, 52, 14);
+      ctx.roundRect(44, y, 420, 42, 12);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#eef6ea';
-      ctx.font = '600 16px Fredoka, system-ui, sans-serif';
+      ctx.font = '600 15px Fredoka, system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(r.label, 62, y + 26);
+      ctx.fillText(r.label, 60, y + 21);
 
-      this.drawArchButton(ctx, 336, y + 6, 118, 40, r.btn, { active: Boolean(r.active) });
-      this.addButton(336, y + 6, 118, 40, () => {
+      this.drawArchButton(ctx, 340, y + 4, 114, 34, r.btn, { active: Boolean(r.active) });
+      this.addButton(340, y + 4, 114, 34, () => {
         r.onClick();
         game.playUiClick();
       });

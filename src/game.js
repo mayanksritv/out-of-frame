@@ -248,6 +248,8 @@ export class Game {
     }
     this.state = nextState;
     this.stateAnimTime = 0;
+    this.ui.focusIndex = -1;
+    this.audio.setPaused(nextState === GAME_STATES.PAUSED);
     if (nextState === GAME_STATES.MENU) {
       this.titleScene.reset();
     }
@@ -381,6 +383,15 @@ export class Game {
     } else if (this.state === GAME_STATES.PLAYING && this.room.id === 1 && e.code === 'KeyH') {
       this.returnState = GAME_STATES.PLAYING;
       this.setState(GAME_STATES.HOW_TO_PLAY);
+    } else if (
+      this.state !== GAME_STATES.PLAYING &&
+      this.state !== GAME_STATES.TRANSITION &&
+      this.state !== GAME_STATES.DEAD &&
+      this.state !== GAME_STATES.LOADING
+    ) {
+      if (this.ui.handleUiKey(e.code, this)) {
+        e.preventDefault();
+      }
     }
   }
 
@@ -442,6 +453,7 @@ export class Game {
   }
 
   _onVisibilityChange() {
+    this.audio.setTabHidden(document.hidden);
     if (document.hidden) {
       this.pausedBySystem = true;
       if (this.state === GAME_STATES.PLAYING || this.state === GAME_STATES.TRANSITION) {
@@ -939,6 +951,7 @@ export class Game {
       const rCol = queryMapColumn(this.activeRules, r.col, GRID_COLS);
       if (aabbOverlap(p.x, p.y, p.w, p.h, rCol * TILE_SIZE + 5, r.row * TILE_SIZE + 5, 20, 20)) {
         r.collected = true;
+        this.audio.playRing();
         this.save.shards += 1;
         persistSaveData(this.save);
       }
@@ -1004,6 +1017,7 @@ export class Game {
     }
     if (this.state === GAME_STATES.HOW_TO_PLAY) {
       this.ui.renderHowToPlay(ctx, this);
+      this.ui.drawFocusRings(ctx);
       return;
     }
     if (this.state === GAME_STATES.LEVEL_SELECT) {
@@ -1012,18 +1026,22 @@ export class Game {
     }
     if (this.state === GAME_STATES.OUTFITS) {
       this.ui.renderOutfits(ctx, this);
+      this.ui.drawFocusRings(ctx);
       return;
     }
     if (this.state === GAME_STATES.SETTINGS) {
       this.ui.renderSettings(ctx, this);
+      this.ui.drawFocusRings(ctx);
       return;
     }
     if (this.state === GAME_STATES.CREDITS) {
       this.ui.renderCredits(ctx, this);
+      this.ui.drawFocusRings(ctx);
       return;
     }
     if (this.state === GAME_STATES.ENDING) {
       this.ui.renderEnding(ctx, this);
+      this.ui.drawFocusRings(ctx);
       return;
     }
 
@@ -1055,8 +1073,10 @@ export class Game {
 
     if (this.state === GAME_STATES.PAUSED) {
       this.ui.renderPauseOverlay(ctx, this);
+      this.ui.drawFocusRings(ctx);
     } else if (this.state === GAME_STATES.LEVEL_COMPLETE) {
       this.ui.renderLevelComplete(ctx, this, LEVELS.length);
+      this.ui.drawFocusRings(ctx);
     }
   }
 

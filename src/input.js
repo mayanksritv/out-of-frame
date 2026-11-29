@@ -15,6 +15,8 @@ export class InputController {
     // Keyboard state
     this.keysDown = new Set();
     this.prevJumpHeld = false;
+    this.prevPadPause = false;
+    this.prevPadRestart = false;
 
     // Active touch pointer IDs per virtual button
     this.touchPointers = {
@@ -104,14 +106,42 @@ export class InputController {
    * @returns {{ moveX: number, jumpHeld: boolean, jumpPressed: boolean, jumpReleased: boolean }}
    */
   readFrameInput() {
+    let padLeft = false;
+    let padRight = false;
+    let padJump = false;
+
+    if (typeof navigator !== 'undefined' && navigator.getGamepads) {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        const gp = pads[i];
+        if (!gp) continue;
+        const ax = gp.axes?.[0] || 0;
+        if (ax < -0.25 || gp.buttons?.[14]?.pressed) padLeft = true;
+        if (ax > 0.25 || gp.buttons?.[15]?.pressed) padRight = true;
+        if (gp.buttons?.[0]?.pressed || gp.buttons?.[1]?.pressed || gp.buttons?.[12]?.pressed) {
+          padJump = true;
+        }
+        const padPause = Boolean(gp.buttons?.[9]?.pressed);
+        if (padPause && !this.prevPadPause) this.actions.pause = true;
+        this.prevPadPause = padPause;
+
+        const padRestart = Boolean(gp.buttons?.[3]?.pressed || gp.buttons?.[8]?.pressed);
+        if (padRestart && !this.prevPadRestart) this.actions.restart = true;
+        this.prevPadRestart = padRestart;
+        break;
+      }
+    }
+
     const left =
       this.keysDown.has('ArrowLeft') ||
       this.keysDown.has('KeyA') ||
-      this.touchPointers.left.size > 0;
+      this.touchPointers.left.size > 0 ||
+      padLeft;
     const right =
       this.keysDown.has('ArrowRight') ||
       this.keysDown.has('KeyD') ||
-      this.touchPointers.right.size > 0;
+      this.touchPointers.right.size > 0 ||
+      padRight;
 
     const moveX = (right ? 1 : 0) - (left ? 1 : 0);
 
@@ -119,7 +149,8 @@ export class InputController {
       this.keysDown.has('Space') ||
       this.keysDown.has('KeyW') ||
       this.keysDown.has('ArrowUp') ||
-      this.touchPointers.jump.size > 0;
+      this.touchPointers.jump.size > 0 ||
+      padJump;
 
     const jumpPressed = jumpHeld && !this.prevJumpHeld;
     const jumpReleased = !jumpHeld && this.prevJumpHeld;
