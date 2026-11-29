@@ -1,6 +1,24 @@
 # Out of Frame
 
-A 2D puzzle-platformer built for desktop and mobile browsers. Guide **Ila**, a young trail-keeper with a lantern, through 12 forest rooms to the glowing exit arch. The edge of the screen is a doorway: walking off an open edge wraps Ila to the opposite side while reshaping the forest's rules.
+> **Play Online (Desktop & Mobile):** [https://out-of-frame-jet.vercel.app/](https://out-of-frame-jet.vercel.app/)
+
+A 2D puzzle-platformer built for desktop and mobile browsers for **Out of Bounds — Round 2**. Guide **Ila**, a young trail-keeper with a lantern, through 12 forest rooms to the glowing exit arch. The edge of the screen is a doorway: walking off an open edge wraps Ila to the opposite side while reshaping the forest's rules.
+
+| | |
+| --- | --- |
+| **Play the game** | https://out-of-frame-jet.vercel.app/ |
+| **Source code** | https://github.com/YOUR-USERNAME/YOUR-REPO *(replace with your repository link)* |
+| **Team** | **CtrlAltDefeat** |
+| **Members** | Mayank Srivastava (GitHub: `mayanksritv`) |
+| **Selected concept** | Out of Frame, a nature puzzle-platformer for desktop and mobile browsers |
+| **Special mechanism** | **Path A: The Domino Protocol**, see [below](#special-mechanism-the-domino-protocol-path-a) |
+
+## Try It in 60 Seconds (for judges)
+
+1. Open the live link on a desktop or phone browser (phones: landscape). Walk Ila off an edge door on the homepage, or tap **Play**.
+2. **Room 1** teaches movement. In **Room 2**, press the amber button and watch a chain run: the gate opens, a vine bridge grows, the beetle wakes and a shard lights.
+3. Press **`C`** (or the **⚡** button on touch) to open the **Chain Log**. It lists each step of the chain with its system tag, depth and timing.
+4. In **Room 3**, walk off the **left edge**: gravity flips, a ceiling shard ignites, the laser turns off and the exit arch unlocks, all from one action.
 
 ---
 
@@ -66,7 +84,19 @@ Each open screen edge toggles a modular rule when Ila's hitbox crosses fully pas
 
 ## Special mechanism: The Domino Protocol (Path A)
 
-A dynamic chain-reaction system where one player action triggers at least three connected consequences across `PHYSICS`, `HAZARDS`, `STRUCTURE`, and `PROGRESSION`.
+**Chosen path:** Path A, *The Domino Protocol*. Only this one special mechanism is implemented (Path B, *The Shadow Rule*, is not used).
+
+**Requirement:** *"Implement a dynamic chain-reaction system where one player action triggers at least three connected consequences involving interconnected gameplay systems."*
+
+> **Contest Challenge — PATH A: THE DOMINO PROTOCOL**
+> *"Every action has a consequence. Every consequence changes the game."*
+> When a player performs an action, it triggers a series of connected consequences across interconnected gameplay systems that reshape how the game is played further.
+
+### Contest Requirements Checklist
+- **At least three gameplay systems interconnected**: Every room chain (Rooms 2–12) connects at least three of `PHYSICS`, `HAZARDS`, `STRUCTURE`, and `PROGRESSION` (verified by automated unit tests in `tests/chain.test.js`).
+- **One player action triggers at least three connected consequences**: Crossing an open edge, pressing a button, or lighting a rule pillar triggers sequential `on → after → do → emit` cascades with visible travelling light pulses and rising tones.
+- **Same action produces different outcomes depending on game situation**: `when` conditions, Mist Hollow (`0.4×` world-time delay scaling = `2.5×` chain duration), Still Water (mirrored endpoints/branches), and Upside-Down Canopy (ceiling-side bridge growth) change how the same action resolves.
+- **Consequences affect future gameplay & strategy**: Timed bridges (`5 s` / `8 s`), awakened/accelerated/sleeping beetle drones, `6 s`–`10 s` laser windows, chain-locked exit arches (`exitRequiresChain`), and Room 12's 10-second 3-pillar resonance force strategic ordering and timing.
 
 ```
 Player / AI Action ──▶ Event Bus (EDGE_CROSS, BUTTON_PRESS, SHARD_LIT, ...)
@@ -118,13 +148,38 @@ Player / AI Action ──▶ Event Bus (EDGE_CROSS, BUTTON_PRESS, SHARD_LIT, ...
 
 ---
 
-## Technologies
+## How the Game Meets the Judging Criteria
 
-- **HTML5 Canvas 2D** at a fixed `960×540` (16:9) logical resolution with letterboxing and `devicePixelRatio` capped at `2`.
-- **Vanilla JavaScript (ES Modules)** with a `1/120 s` fixed-timestep physics loop and zero-allocation particle pool.
+| Criterion | What to look at |
+| --- | --- |
+| **Gameplay and Player Experience** | 12 rooms that teach one rule at a time, par and ring scoring, an edge-door homepage that teaches the mechanic before play, desktop and phone support |
+| **Creativity and Originality** | The screen edge is the door and the menus follow the same idea; four rules that reshape the same room; chain reactions across several systems |
+| **Technical Execution and Functionality** | Fixed-timestep physics, event-driven chain engine, 12-level solver and unit tests, adaptive quality for phones, hosted static build |
+| **Game Design and Mechanics** | Four modular rules, a cap on active rules per room, par scoring, chains that react to the active rules |
+| **Visual Design and Usability** | A different theme for each of the 12 rooms, rule icons plus names (never colour alone), keyboard, touch and gamepad support, reduced motion |
+| **Completeness and Polish** | Homepage, Forest Trail map, How It Works, Settings, Credits, Outfits, pause, Chain Log, documentation and disclosure |
+
+---
+
+## Technologies & Architecture
+
+- **HTML5 Canvas 2D** at a fixed `960×540` (16:9) logical resolution with letterboxing and `devicePixelRatio` capped at `2` (no `ctx.filter`, iOS Safari safe).
+- **Vanilla JavaScript (ES Modules)** with a `1/120 s` fixed-timestep physics loop, offscreen-cached backgrounds/tiles, and zero-allocation particle pools (~135 KB production bundle).
 - **Web Audio API** for procedural sound effects, combined with a free background music track from Pixabay.
 - **Vite** (`base: './'`) for static bundling compatible with GitHub Pages, Netlify, and Vercel.
-- **Node.js Built-in Test Runner** (`node --test`) for unit tests, level validation, and a 0-1 BFS level solver.
+- **Node.js Built-in Test Runner** (`node --test`) — **30/30** unit, chain, validator, UI, and 12-level BFS solver tests passing.
+
+| Module | Responsibility |
+| --- | --- |
+| [`src/game.js`](src/game.js) | Fixed-timestep loop, state machine, collision/chain orchestration |
+| [`src/physics.js`](src/physics.js) | Pure AABB physics, coyote time, jump buffer, variable jump |
+| [`src/realities.js`](src/realities.js) | Modular edge rules, `maxActive`, mirror column mapping |
+| [`src/chain.js`](src/chain.js) | Path A Domino Protocol event bus, `when` conditions, world-time delays |
+| [`src/level.js`](src/level.js) & [`src/solver.js`](src/solver.js) | JSON level loader, validator, and 0-1 BFS par/chain solver |
+| [`src/title.js`](src/title.js) & [`src/ui.js`](src/ui.js) | Edge-door homepage, Forest Trail map, How It Works, Settings, Credits |
+| [`src/render.js`](src/render.js), [`src/scenery.js`](src/scenery.js), [`src/themes.js`](src/themes.js) | 12 room themes, cached tiles/layers, lighting, particles, HUD |
+| [`src/anim.js`](src/anim.js) | Tweens, springs, timelines, and `AdaptiveQuality` monitor |
+| [`src/input.js`](src/input.js), [`src/audio.js`](src/audio.js), [`src/storage.js`](src/storage.js) | Keyboard/touch/gamepad input, Web Audio SFX + BGM, `localStorage` save |
 
 ---
 
@@ -149,6 +204,12 @@ npm run preview
 
 ---
 
+## Development Process
+
+The game was built during the 12-hour Round 2 window on 29 November 2026 (9:00 AM to 9:00 PM IST). The commit history in this repository shows the work in small steps, and the special mechanism was added after the 3:00 PM reveal.
+
+---
+
 ## Assumptions & Known Limitations
 
 - **Debug shortcut**: Since `D` is bound to moving right, the debug overlay (`FPS`, hitboxes, tile grid, active rules) is toggled with `Shift+D`, `F3`, or `` ` ``.
@@ -160,9 +221,22 @@ npm run preview
 
 ## AI and Asset Disclosure
 
-- **Code**: AI assistance was used for code.
-- **Images**: All images in `public/assets` were generated with ChatGPT image generation.
-- **Audio**: All sound effects are synthesized in the browser using the Web Audio API; a free background music track (`public/assets/audio/bgm.mp3`) is used from Pixabay.
-- **Libraries & Licences**:
-  - **Vite** (MIT License) — development server and static bundler.
-  - **Fredoka** (SIL Open Font License, optional Google Font with system-font fallback).
+### AI assistance (significant)
+- **Gemini**: used for coding (generating and editing the game code), which the team reviewed, tested and integrated.
+- **Claude (Anthropic)**: used for game design planning, prompt writing, and drafting documentation including this README.
+- **ChatGPT (image generation)**: all images in `public/assets` (Ila and her poses, backgrounds, props, tiles, icons, badges and the logo) were generated with ChatGPT, then sliced, resized and arranged by the team.
+- Gameplay decisions, testing and final integration were done by the team.
+
+### Audio
+- All sound effects are synthesized in the browser with the Web Audio API.
+- Background music `public/assets/audio/bgm.mp3`: **TRACK TITLE** by **ARTIST**, from Pixabay https://pixabay.com/sound-effects/musical-game-music-loop-6-144641/, used under the Pixabay Content Licence.
+
+### Libraries, fonts and other third-party assets
+
+| Item | Source | Licence | Used for |
+| --- | --- | --- | --- |
+| Vite | https://vitejs.dev | MIT | Development server and static bundler |
+| Fredoka (optional Google Font, with system-font fallback) | Google Fonts | SIL Open Font License | UI text |
+| Background music (see above) | Pixabay | Pixabay Content Licence | Menu and in-game music |
+
+No other third-party code, art or sound is used. The in-game Credits screen shows the same disclosure.
