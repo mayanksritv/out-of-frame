@@ -7,7 +7,6 @@ A 2D puzzle-platformer built for desktop and mobile browsers for **Out of Bounds
 | | |
 | --- | --- |
 | **Play the game** | https://out-of-frame-jet.vercel.app/ |
-| **Source code** | https://github.com/YOUR-USERNAME/YOUR-REPO *(replace with your repository link)* |
 | **Team** | **CtrlAltDefeat** |
 | **Members** | Mayank Srivastava (GitHub: `mayanksritv`) |
 | **Selected concept** | Out of Frame, a nature puzzle-platformer for desktop and mobile browsers |
