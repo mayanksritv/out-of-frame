@@ -165,17 +165,18 @@ export function drawRuleChips(ctx, activeRules, startX = 14, startY = 56) {
     const chipW = 36 + textW + 16;
     const chipH = 32;
 
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetY = 3;
+    // Fast soft drop shadow (avoids expensive mobile shadowBlur)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.beginPath();
+    ctx.roundRect(x, startY + 3, chipW, chipH, 16);
+    ctx.fill();
+
     ctx.fillStyle = 'rgba(12, 24, 18, 0.78)';
     ctx.strokeStyle = rule.tint;
     ctx.lineWidth = 1.75;
     ctx.beginPath();
     ctx.roundRect(x, startY, chipW, chipH, 16);
     ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
     ctx.stroke();
 
     drawAsset(ctx, rule.icon, x + 7, startY + 4, 24, 24);

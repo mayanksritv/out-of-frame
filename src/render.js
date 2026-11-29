@@ -139,6 +139,14 @@ class TileLayerCache {
 
 const tileCache = new TileLayerCache();
 
+export function disposeRenderCaches() {
+  tileCache.cachedRoomId = null;
+  tileCache.cachedMirrored = null;
+  if (tileCache.canvas) {
+    tileCache.canvas.getContext('2d').clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  }
+}
+
 /**
  * Render the room, cached static tiles, dynamic tiles, props, hazards,
  * contact shadows, Ila, lighting pass, and HUD.
@@ -474,17 +482,18 @@ function drawModernHud(ctx, room, crossings, activeRules) {
   const crossW = ctx.measureText(crossText).width;
   const panelW = Math.max(300, 46 + titleW + 26 + crossW + 20);
 
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-  ctx.shadowBlur = 10;
-  ctx.shadowOffsetY = 3;
+  // Fast soft drop shadow (avoids mobile shadowBlur cost)
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.beginPath();
+  ctx.roundRect(14, 13, panelW, 38, 14);
+  ctx.fill();
+
   ctx.fillStyle = 'rgba(12, 24, 18, 0.74)';
   ctx.strokeStyle = 'rgba(166, 235, 198, 0.35)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.roundRect(14, 10, panelW, 38, 14);
   ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
   ctx.stroke();
 
   drawAsset(ctx, 'ui/badge-open', 22, 15, 22, 27);

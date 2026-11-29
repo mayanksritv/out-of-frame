@@ -38,7 +38,7 @@ import {
   queryWorldTimeScale,
   toggleRuleForEdge
 } from './realities.js';
-import { renderRoom } from './render.js';
+import { disposeRenderCaches, renderRoom } from './render.js';
 import {
   getLanternColorHex,
   loadSaveData,
@@ -187,6 +187,8 @@ export class Game {
   destroy() {
     cancelAnimationFrame(this.rafId);
     this.input.detach();
+    this.scenery.dispose();
+    disposeRenderCaches();
     this.canvas.removeEventListener('pointerdown', this._onCanvasPointerDown);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
