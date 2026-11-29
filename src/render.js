@@ -163,6 +163,8 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     lanternTrail = null,
     reducedMotion = false,
     shake = 0,
+    introTimer = 0,
+    celebrateProgress = 0,
     debug = false
   } = options;
 
@@ -377,11 +379,13 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   // Lighting pass: soft darkening + additive lantern/exit/ring glow + vignette
   renderLightingPass(ctx, room, player, activeRules, theme, lanternColor, archCx, archCy, gravityScale);
 
-  // Rule overlays & active rule tint
+  // Rule overlays & smooth colour grade shift
   if (activeRules.length > 0) {
     const topRule = activeRules[activeRules.length - 1];
+    const gradeProgress =
+      transition && transition.flashTimer > 0 ? 1 - transition.flashTimer / 0.25 : 1;
     ctx.save();
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = 0.14 * gradeProgress;
     ctx.fillStyle = topRule.tint;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     ctx.restore();
@@ -390,27 +394,48 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
 
   ctx.restore(); // End camera shake transform
 
-  // Crossing transition flash (0.25 s)
+  // Crossing transition ripple expanding from the crossed edge + soft flash (0.25 s)
   if (transition && transition.flashTimer > 0) {
-    const alpha = Math.max(0, (transition.flashTimer / 0.25) * 0.45);
+    const progress = 1 - transition.flashTimer / 0.25;
+    const alpha = Math.max(0, (transition.flashTimer / 0.25) * 0.32);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = transition.tint;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    if (!reducedMotion) {
+      const radius = progress * 980;
+      ctx.globalAlpha = (1 - progress) * 0.75;
+      ctx.strokeStyle = transition.tint;
+      ctx.lineWidth = 10 * (1 - progress * 0.6);
+      ctx.beginPath();
+      ctx.arc(transition.originX ?? LOGICAL_WIDTH * 0.5, transition.originY ?? LOGICAL_HEIGHT * 0.5, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
-  // HUD bar + active rule chips
-  ctx.fillStyle = 'rgba(11, 20, 16, 0.76)';
-  ctx.beginPath();
-  ctx.roundRect(14, 10, 320, 32, 10);
-  ctx.fill();
-  ctx.fillStyle = '#eef6ea';
-  ctx.font = '600 14px Fredoka, system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(`Room ${room.id}: ${room.name}  •  Crossings ${crossings}/${room.par}`, 26, 31);
+  // Iris wipe through the exit arch on room clear
+  if (celebrateProgress > 0) {
+    const t = Math.min(1, celebrateProgress);
+    const maxR = Math.hypot(LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    const r = Math.max(0, maxR * (1 - t * t));
+    ctx.save();
+    ctx.fillStyle = '#0b1410';
+    ctx.beginPath();
+    ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.arc(archCx, archCy, r, 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+    ctx.restore();
+  }
 
-  drawRuleChips(ctx, activeRules, 14, 48);
+  // Modern rounded translucent HUD panel
+  drawModernHud(ctx, room, crossings, activeRules);
+
+  // Room intro title card (fades in and out over 1.2 s)
+  if (introTimer > 0) {
+    drawRoomIntroCard(ctx, room, theme, introTimer);
+  }
 
   if (deathsInRoom >= 3 && room.hint) {
     ctx.save();
@@ -436,6 +461,77 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   if (debug) {
     renderDebugOverlay(ctx, room, player, ila, activeRules);
   }
+}
+
+function drawModernHud(ctx, room, crossings, activeRules) {
+  const title = `Room ${room.id}: ${room.name}`;
+  const crossText = `Crossings ${crossings}/${room.par}`;
+
+  ctx.save();
+  ctx.font = '700 15px Fredoka, system-ui, sans-serif';
+  const titleW = ctx.measureText(title).width;
+  ctx.font = '600 14px Fredoka, system-ui, sans-serif';
+  const crossW = ctx.measureText(crossText).width;
+  const panelW = Math.max(300, 46 + titleW + 26 + crossW + 20);
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = 'rgba(12, 24, 18, 0.74)';
+  ctx.strokeStyle = 'rgba(166, 235, 198, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(14, 10, panelW, 38, 14);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.stroke();
+
+  drawAsset(ctx, 'ui/badge-open', 22, 15, 22, 27);
+
+  ctx.fillStyle = '#eef6ea';
+  ctx.font = '700 15px Fredoka, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 50, 29);
+
+  ctx.fillStyle = crossings <= room.par ? '#8ef0c0' : '#ffd166';
+  ctx.font = '600 14px Fredoka, system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(crossText, 14 + panelW - 16, 29);
+  ctx.restore();
+
+  drawRuleChips(ctx, activeRules, 14, 56);
+}
+
+function drawRoomIntroCard(ctx, room, theme, introTimer) {
+  const elapsed = 1.2 - introTimer;
+  let alpha = 1;
+  if (elapsed < 0.25) alpha = elapsed / 0.25;
+  else if (introTimer < 0.25) alpha = introTimer / 0.25;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = 'rgba(12, 24, 18, 0.86)';
+  ctx.strokeStyle = theme.lightColor || '#8ef0c0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(LOGICAL_WIDTH * 0.5 - 190, 92, 380, 74, 20);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.stroke();
+
+  ctx.fillStyle = theme.lightColor || '#8ef0c0';
+  ctx.font = '700 13px Fredoka, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`ROOM ${room.id}  •  ${theme.name.toUpperCase()}`, LOGICAL_WIDTH * 0.5, 119);
+
+  ctx.fillStyle = '#eef6ea';
+  ctx.font = '700 22px Fredoka, system-ui, sans-serif';
+  ctx.fillText(room.name, LOGICAL_WIDTH * 0.5, 147);
+  ctx.restore();
 }
 
 function drawLightRays(ctx, theme, elapsed, reducedMotion) {

@@ -155,33 +155,38 @@ export function drawRuleOverlays(ctx, activeRules) {
   }
 }
 
-export function drawRuleChips(ctx, activeRules, startX = 14, startY = 48) {
+export function drawRuleChips(ctx, activeRules, startX = 14, startY = 56) {
   let x = startX;
   for (let i = 0; i < activeRules.length; i++) {
     const rule = activeRules[i];
     ctx.save();
-    ctx.font = '600 13px Fredoka, system-ui, sans-serif';
+    ctx.font = '600 14px Fredoka, system-ui, sans-serif';
     const textW = ctx.measureText(rule.name).width;
-    const chipW = 34 + textW + 14;
-    const chipH = 28;
+    const chipW = 36 + textW + 16;
+    const chipH = 32;
 
-    ctx.fillStyle = 'rgba(11, 20, 16, 0.78)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = 'rgba(12, 24, 18, 0.78)';
     ctx.strokeStyle = rule.tint;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.75;
     ctx.beginPath();
-    ctx.roundRect(x, startY, chipW, chipH, 14);
+    ctx.roundRect(x, startY, chipW, chipH, 16);
     ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.stroke();
 
-    drawAsset(ctx, rule.icon, x + 6, startY + 3, 22, 22);
+    drawAsset(ctx, rule.icon, x + 7, startY + 4, 24, 24);
 
     ctx.fillStyle = '#eef6ea';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(rule.name, x + 32, startY + chipH * 0.5 + 1);
+    ctx.fillText(rule.name, x + 36, startY + chipH * 0.5 + 1);
     ctx.restore();
 
-    x += chipW + 8;
+    x += chipW + 10;
   }
 }
 

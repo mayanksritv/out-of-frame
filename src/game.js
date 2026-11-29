@@ -120,7 +120,14 @@ export class Game {
     this.deathsInRoom = 0;
     this.lastCompletion = null;
     this.celebrating = false;
-    this.transition = { freezeTimer: 0, flashTimer: 0, tint: '#ffffff' };
+    this.introTimer = 0;
+    this.transition = {
+      freezeTimer: 0,
+      flashTimer: 0,
+      tint: '#ffffff',
+      originX: LOGICAL_WIDTH * 0.5,
+      originY: LOGICAL_HEIGHT * 0.5
+    };
 
     this.state = GAME_STATES.LOADING;
     this.returnState = GAME_STATES.MENU;
@@ -243,6 +250,7 @@ export class Game {
     this.ambientParticles.configure(this.room.id, getTheme(this.room.id), isTouch);
     if (resetDeaths) {
       this.deathsInRoom = 0;
+      this.introTimer = 1.2;
     }
     this.transition.freezeTimer = 0;
     this.transition.flashTimer = 0;
@@ -412,6 +420,9 @@ export class Game {
     if (this.transition.flashTimer > 0) {
       this.transition.flashTimer = Math.max(0, this.transition.flashTimer - dt);
     }
+    if (this.introTimer > 0) {
+      this.introTimer = Math.max(0, this.introTimer - dt);
+    }
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt * 3.5);
     }
@@ -497,6 +508,10 @@ export class Game {
     this.transition.freezeTimer = CROSSING_FREEZE_DURATION;
     this.transition.flashTimer = CROSSING_FLASH_DURATION;
     this.transition.tint = toggledRule ? toggledRule.tint : '#ffffff';
+    this.transition.originX =
+      edge === 'left' ? LOGICAL_WIDTH : edge === 'right' ? 0 : this.player.x + this.player.w * 0.5;
+    this.transition.originY =
+      edge === 'top' ? LOGICAL_HEIGHT : edge === 'bottom' ? 0 : this.player.y + this.player.h * 0.5;
     if (toggledRule) {
       this.audio.playRuleCrossing(toggledRule.id);
     }
@@ -691,6 +706,10 @@ export class Game {
       lanternTrail: this.lanternTrail,
       reducedMotion: this.save.settings.reducedMotion,
       shake: this.shake,
+      introTimer: this.introTimer,
+      celebrateProgress: this.celebrating
+        ? 1 - Math.max(0, this.stateTimer / COMPLETE_CELEBRATE_DURATION)
+        : 0,
       debug: this.debug
     });
 
