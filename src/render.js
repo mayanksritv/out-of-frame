@@ -9,16 +9,139 @@ import {
   queryMapX,
   queryTileSolid
 } from './realities.js';
+import { getTheme } from './themes.js';
 
 /**
- * Deterministic hash for seeded tile variation (0..3).
+ * Deterministic hash for seeded tile variation (0..7).
  */
 function tileHash(col, row) {
-  return ((col * 73856093) ^ (row * 19349663)) & 3;
+  return ((col * 73856093) ^ (row * 19349663)) & 7;
 }
 
 /**
- * Render the room, tiles, open-edge curtains, props, hazards, Ila, and rule overlays/chips.
+ * Offscreen cache for static solid ('#') tiles, rounded corners,
+ * moss overhangs, theme tinting, and under-ledge contact shadows.
+ */
+class TileLayerCache {
+  constructor() {
+    this.canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    if (this.canvas) {
+      this.canvas.width = LOGICAL_WIDTH;
+      this.canvas.height = LOGICAL_HEIGHT;
+    }
+    this.cachedRoomId = null;
+    this.cachedMirrored = null;
+  }
+
+  ensureComposed(room, activeRules, theme) {
+    if (!this.canvas) return;
+    const isMirrored = queryMapColumn(activeRules, 0, GRID_COLS) !== 0;
+    if (this.cachedRoomId === room.id && this.cachedMirrored === isMirrored) {
+      return;
+    }
+    this.cachedRoomId = room.id;
+    this.cachedMirrored = isMirrored;
+
+    const ctx = this.canvas.getContext('2d');
+    ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    // 1. Soft contact shadows under exposed solid tiles
+    ctx.fillStyle = 'rgba(4, 10, 8, 0.28)';
+    for (let row = 0; row < GRID_ROWS - 1; row++) {
+      for (let screenCol = 0; screenCol < GRID_COLS; screenCol++) {
+        const col = queryMapColumn(activeRules, screenCol, GRID_COLS);
+        if (room.tiles[row][col] === '#' && room.tiles[row + 1][col] !== '#') {
+          ctx.fillRect(screenCol * TILE_SIZE + 2, (row + 1) * TILE_SIZE, TILE_SIZE - 4, 7);
+        }
+      }
+    }
+
+    // 2. Draw solid tiles with rounded exposed corners, seeded flips & brightness
+    for (let row = 0; row < GRID_ROWS; row++) {
+      for (let screenCol = 0; screenCol < GRID_COLS; screenCol++) {
+        const col = queryMapColumn(activeRules, screenCol, GRID_COLS);
+        if (room.tiles[row][col] !== '#') continue;
+
+        const x = screenCol * TILE_SIZE;
+        const y = row * TILE_SIZE;
+        const up = row > 0 ? room.tiles[row - 1][col] === '#' : true;
+        const down = row < GRID_ROWS - 1 ? room.tiles[row + 1][col] === '#' : true;
+        const leftCol = queryMapColumn(activeRules, Math.max(0, screenCol - 1), GRID_COLS);
+        const rightCol = queryMapColumn(activeRules, Math.min(GRID_COLS - 1, screenCol + 1), GRID_COLS);
+        const left = screenCol > 0 ? room.tiles[row][leftCol] === '#' : true;
+        const right = screenCol < GRID_COLS - 1 ? room.tiles[row][rightCol] === '#' : true;
+
+        const rTL = !up && !left ? 6 : 0;
+        const rTR = !up && !right ? 6 : 0;
+        const rBR = !down && !right ? 6 : 0;
+        const rBL = !down && !left ? 6 : 0;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, y, TILE_SIZE, TILE_SIZE, [rTL, rTR, rBR, rBL]);
+        ctx.clip();
+
+        const asset = up ? 'tiles/dirt' : 'tiles/solid';
+        const h = tileHash(col, row);
+        if (h & 1) {
+          ctx.translate(x + TILE_SIZE, y);
+          ctx.scale(-1, 1);
+          drawAsset(ctx, asset, 0, 0, TILE_SIZE, TILE_SIZE);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+        } else {
+          drawAsset(ctx, asset, x, y, TILE_SIZE, TILE_SIZE);
+        }
+
+        // Subtle brightness variation per tile
+        if ((h & 6) === 2) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.07)';
+          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+        } else if ((h & 6) === 4) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+          ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
+        }
+
+        // Light top edge highlight & darker bottom edge
+        if (!up) {
+          ctx.fillStyle = 'rgba(255, 255, 240, 0.22)';
+          ctx.fillRect(x, y, TILE_SIZE, 3);
+        }
+        if (!down) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          ctx.fillRect(x, y + TILE_SIZE - 4, TILE_SIZE, 4);
+        }
+        ctx.restore();
+
+        // Moss overhang tufts on top-exposed solid tiles
+        if (!up && (h & 3) !== 3) {
+          ctx.fillStyle = theme.tileTint || '#6ac483';
+          ctx.globalAlpha = 0.78;
+          ctx.beginPath();
+          ctx.arc(x + 7 + (h % 3) * 3, y + 3, 4.5, 0, Math.PI);
+          ctx.arc(x + 19 - (h % 2) * 3, y + 3, 3.5, 0, Math.PI);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+
+    // 3. Phone-safe theme tile tint (source-atop preserves transparency)
+    if (theme.tileTint) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = theme.tileTint;
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      ctx.restore();
+    }
+  }
+}
+
+const tileCache = new TileLayerCache();
+
+/**
+ * Render the room, cached static tiles, dynamic tiles, props, hazards,
+ * contact shadows, Ila, lighting pass, and HUD.
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} room
  * @param {object} player
@@ -41,6 +164,7 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     debug = false
   } = options;
 
+  const theme = getTheme(room.id);
   const gravityScale = queryGravityScale(activeRules);
   const isMirrored = queryMapColumn(activeRules, 0, GRID_COLS) !== 0;
 
@@ -67,35 +191,28 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     ctx.restore();
   }
 
-  // Active rule tint overlay (15-20% opacity)
-  if (activeRules.length > 0) {
-    const topRule = activeRules[activeRules.length - 1];
-    ctx.save();
-    ctx.globalAlpha = 0.18;
-    ctx.fillStyle = topRule.tint;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    ctx.restore();
+  // Cached static solid tiles (#)
+  tileCache.ensureComposed(room, activeRules, theme);
+  if (tileCache.canvas) {
+    ctx.drawImage(tileCache.canvas, 0, 0);
   }
 
-  // Tiles
+  // Dynamic Phase (S) & Ghost (G) tiles
   for (let row = 0; row < GRID_ROWS; row++) {
     for (let screenCol = 0; screenCol < GRID_COLS; screenCol++) {
       const col = queryMapColumn(activeRules, screenCol, GRID_COLS);
       const code = room.tiles[row][col];
+      if (code !== 'S' && code !== 'G') continue;
       const x = screenCol * TILE_SIZE;
       const y = row * TILE_SIZE;
 
-      if (code === '#') {
-        const above = row > 0 ? room.tiles[row - 1][col] : '#';
-        const asset = above === '#' ? 'tiles/dirt' : 'tiles/solid';
-        drawVariedTile(ctx, asset, x, y, col, row);
-      } else if (code === 'S') {
+      if (code === 'S') {
         const solid = queryTileSolid(activeRules, 'S');
         ctx.save();
         if (!solid) ctx.globalAlpha = 0.25;
         drawAsset(ctx, 'tiles/phase', x, y, TILE_SIZE, TILE_SIZE);
         ctx.restore();
-      } else if (code === 'G') {
+      } else {
         const solid = queryTileSolid(activeRules, 'G');
         ctx.save();
         if (!solid) ctx.globalAlpha = 0.25;
@@ -112,25 +229,27 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     drawAsset(ctx, 'props/thorns', screenCol * TILE_SIZE, t.row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
   }
 
-  // Exit arch (60x90, flips vertically if hanging from ceiling)
-  {
-    const exCol = queryMapColumn(activeRules, room.exit.col, GRID_COLS);
-    const ceilingAttached =
-      room.exit.row > 0 &&
-      room.tiles[room.exit.row - 1][room.exit.col] === '#' &&
-      room.tiles[room.exit.row + 1]?.[room.exit.col] !== '#';
+  // Exit arch (60x90, soft contact shadow + glow)
+  const exCol = queryMapColumn(activeRules, room.exit.col, GRID_COLS);
+  const ceilingAttached =
+    room.exit.row > 0 &&
+    room.tiles[room.exit.row - 1][room.exit.col] === '#' &&
+    room.tiles[room.exit.row + 1]?.[room.exit.col] !== '#';
+  const archCx = exCol * TILE_SIZE + TILE_SIZE * 0.5;
+  const archCy = ceilingAttached
+    ? room.exit.row * TILE_SIZE + 45
+    : (room.exit.row + 1) * TILE_SIZE - 45;
 
-    const cx = exCol * TILE_SIZE + TILE_SIZE * 0.5;
-    if (ceilingAttached) {
-      ctx.save();
-      ctx.translate(cx, room.exit.row * TILE_SIZE);
-      ctx.scale(1, -1);
-      drawAsset(ctx, 'props/arch', -30, -90, 60, 90);
-      ctx.restore();
-    } else {
-      const archY = (room.exit.row + 1) * TILE_SIZE - 90;
-      drawAsset(ctx, 'props/arch', cx - 30, archY, 60, 90);
-    }
+  drawContactShadow(ctx, archCx, ceilingAttached ? room.exit.row * TILE_SIZE + 2 : (room.exit.row + 1) * TILE_SIZE, 26);
+
+  if (ceilingAttached) {
+    ctx.save();
+    ctx.translate(archCx, room.exit.row * TILE_SIZE);
+    ctx.scale(1, -1);
+    drawAsset(ctx, 'props/arch', -30, -90, 60, 90);
+    ctx.restore();
+  } else {
+    drawAsset(ctx, 'props/arch', archCx - 30, (room.exit.row + 1) * TILE_SIZE - 90, 60, 90);
   }
 
   // Buttons & Gates
@@ -140,6 +259,7 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     const bRow = g.button[1];
     const bx = bCol * TILE_SIZE;
     const by = (bRow + 1) * TILE_SIZE - (g.open ? 7 : 14);
+    drawContactShadow(ctx, bx + 15, (bRow + 1) * TILE_SIZE, 13);
     drawAsset(ctx, 'props/button', bx, by, 30, g.open ? 7 : 14);
 
     if (!g.open) {
@@ -151,14 +271,13 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     }
   }
 
-  // Lasers (post 24x60 + beam)
+  // Lasers
   for (let i = 0; i < room.lasers.length; i++) {
     const l = room.lasers[i];
     const lCol = queryMapColumn(activeRules, l.col, GRID_COLS);
     const lx = lCol * TILE_SIZE + 3;
     const ly = l.row * TILE_SIZE;
 
-    // Beam extends downward until solid tile
     let endRow = l.row + 1;
     while (endRow < GRID_ROWS) {
       const code = room.tiles[endRow][l.col];
@@ -187,7 +306,6 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
       ctx.stroke();
       ctx.restore();
     } else if (l.timer > 2.0) {
-      // Subtle pre-fire telegraph
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 107, 107, 0.45)';
       ctx.lineWidth = 2;
@@ -202,11 +320,12 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     drawAsset(ctx, 'props/laser', lx, ly - 15, 24, 60);
   }
 
-  // Drones (beetle ~40x32)
+  // Drones (beetle ~40x32 + contact shadow)
   for (let i = 0; i < room.drones.length; i++) {
     const d = room.drones[i];
     const dx = queryMapX(activeRules, d.x);
     const dir = isMirrored ? -d.dir : d.dir;
+    drawContactShadow(ctx, dx, d.y + 15, 16);
     ctx.save();
     ctx.translate(dx, d.y);
     if (dir < 0) ctx.scale(-1, 1);
@@ -220,28 +339,38 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
     if (r.collected) continue;
     const rCol = queryMapColumn(activeRules, r.col, GRID_COLS);
     const bob = Math.sin(elapsed * 4 + i) * 3;
-    drawAsset(
-      ctx,
-      'props/ring',
-      rCol * TILE_SIZE + 3,
-      r.row * TILE_SIZE + 3 + bob,
-      24,
-      24
-    );
+    drawAsset(ctx, 'props/ring', rCol * TILE_SIZE + 3, r.row * TILE_SIZE + 3 + bob, 24, 24);
   }
 
-  // Open edge mist curtains & closed edge borders
+  // Open edge mist curtains
   drawEdgeCurtains(ctx, room, elapsed);
+
+  // Soft contact shadow under Ila
+  if (player.grounded) {
+    const shadowY = gravityScale < 0 ? player.y + 1 : player.y + player.h;
+    drawContactShadow(ctx, player.x + player.w * 0.5, shadowY, 13);
+  }
 
   // Ila
   ila.draw(ctx, player, gravityScale, outfit, lanternColor);
 
-  // Particles (dust, death burst, exit swirl)
+  // Particles
   if (particles) {
     particles.draw(ctx);
   }
 
-  // Rule overlays
+  // Lighting pass: soft darkening + additive lantern/exit/ring glow + vignette
+  renderLightingPass(ctx, room, player, activeRules, theme, lanternColor, archCx, archCy, gravityScale);
+
+  // Rule overlays & active rule tint
+  if (activeRules.length > 0) {
+    const topRule = activeRules[activeRules.length - 1];
+    ctx.save();
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = topRule.tint;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.restore();
+  }
   drawRuleOverlays(ctx, activeRules);
 
   ctx.restore(); // End camera shake transform
@@ -268,7 +397,6 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
 
   drawRuleChips(ctx, activeRules, 14, 48);
 
-  // Show hint banner after 3 deaths in the room
   if (deathsInRoom >= 3 && room.hint) {
     ctx.save();
     ctx.font = '600 14px Fredoka, system-ui, sans-serif';
@@ -293,6 +421,83 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   if (debug) {
     renderDebugOverlay(ctx, room, player, ila, activeRules);
   }
+}
+
+function drawContactShadow(ctx, cx, y, radiusX) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(4, 10, 8, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(cx, y, radiusX, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawRadialGlow(ctx, x, y, radius, color, alpha) {
+  const grad = ctx.createRadialGradient(x, y, 2, x, y, radius);
+  grad.addColorStop(0, color);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function renderLightingPass(
+  ctx,
+  room,
+  player,
+  activeRules,
+  theme,
+  lanternColor,
+  archCx,
+  archCy,
+  gravityScale
+) {
+  ctx.save();
+
+  // 1. Soft darkening overlay to make lights pop while keeping playfield readable
+  ctx.fillStyle = 'rgba(6, 12, 10, 0.18)';
+  ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+  // 2. Additive radial glows
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Ila's lantern glow
+  const lx = player.x + player.w * 0.5 + player.facing * 12;
+  const ly = gravityScale < 0 ? player.y + player.h - 8 : player.y + 8;
+  drawRadialGlow(ctx, lx, ly, 125, lanternColor, 0.32);
+
+  // Exit arch glow
+  drawRadialGlow(ctx, archCx, archCy, 95, '#8ef0c0', 0.24);
+
+  // Collectible ring glows
+  for (let i = 0; i < room.rings.length; i++) {
+    const r = room.rings[i];
+    if (r.collected) continue;
+    const rCol = queryMapColumn(activeRules, r.col, GRID_COLS);
+    drawRadialGlow(ctx, rCol * TILE_SIZE + 15, r.row * TILE_SIZE + 15, 42, '#ffd166', 0.22);
+  }
+
+  // 3. Vignette
+  if (theme.vignette > 0) {
+    ctx.globalCompositeOperation = 'source-over';
+    const vig = ctx.createRadialGradient(
+      LOGICAL_WIDTH * 0.5,
+      LOGICAL_HEIGHT * 0.5,
+      LOGICAL_HEIGHT * 0.42,
+      LOGICAL_WIDTH * 0.5,
+      LOGICAL_HEIGHT * 0.5,
+      LOGICAL_WIDTH * 0.65
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, 'rgba(4, 10, 8, 1)');
+    ctx.globalAlpha = theme.vignette;
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  }
+
+  ctx.restore();
 }
 
 function drawEdgeCurtains(ctx, room, elapsed) {
@@ -358,25 +563,6 @@ function drawEdgeCurtains(ctx, room, elapsed) {
       28
     );
   }
-}
-
-function drawVariedTile(ctx, asset, x, y, col, row) {
-  const h = tileHash(col, row);
-  if (h === 0) {
-    drawAsset(ctx, asset, x, y, TILE_SIZE, TILE_SIZE);
-    return;
-  }
-  ctx.save();
-  if (h === 1) {
-    ctx.translate(x + TILE_SIZE, y);
-    ctx.scale(-1, 1);
-    drawAsset(ctx, asset, 0, 0, TILE_SIZE, TILE_SIZE);
-  } else {
-    drawAsset(ctx, asset, x, y, TILE_SIZE, TILE_SIZE);
-    ctx.fillStyle = h === 2 ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.04)';
-    ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-  }
-  ctx.restore();
 }
 
 function renderDebugOverlay(ctx, room, player, ila, activeRules) {
