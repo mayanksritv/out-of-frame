@@ -111,6 +111,75 @@
         line-height: 1.4;
       }
 
+      #touch-controls {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: none;
+        pointer-events: none;
+      }
+
+      #touch-controls.visible {
+        display: block;
+      }
+
+      .touch-group-left {
+        position: absolute;
+        left: calc(16px + var(--safe-left));
+        bottom: calc(16px + var(--safe-bottom));
+        display: flex;
+        gap: 14px;
+        pointer-events: auto;
+      }
+
+      .touch-group-right {
+        position: absolute;
+        right: calc(16px + var(--safe-right));
+        bottom: calc(16px + var(--safe-bottom));
+        pointer-events: auto;
+      }
+
+      .touch-btn {
+        width: 72px;
+        height: 72px;
+        min-width: 64px;
+        min-height: 64px;
+        border-radius: 50%;
+        border: 2px solid rgba(142, 240, 192, 0.55);
+        background: rgba(15, 32, 25, 0.55);
+        color: #eef6ea;
+        font-family: var(--font-main);
+        font-size: 26px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        backdrop-filter: blur(4px);
+        transition: transform 0.06s ease, background 0.06s ease;
+      }
+
+      .touch-btn.active {
+        transform: scale(0.92);
+        background: rgba(124, 224, 181, 0.35);
+        border-color: #8ef0c0;
+      }
+
+      .touch-btn-pause {
+        position: absolute;
+        top: calc(12px + var(--safe-top));
+        right: calc(14px + var(--safe-right));
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 12px;
+        font-size: 16px;
+        pointer-events: auto;
+      }
+
       @keyframes tilt {
         0%,
         100% {
@@ -125,6 +194,19 @@
   <body>
     <div id="stage">
       <canvas id="game-canvas" aria-label="Out of Frame game canvas"></canvas>
+    </div>
+
+    <div id="touch-controls" aria-label="Touch controls">
+      <button type="button" class="touch-btn touch-btn-pause" data-btn="pause" aria-label="Pause">
+        ❚❚
+      </button>
+      <div class="touch-group-left">
+        <button type="button" class="touch-btn" data-btn="left" aria-label="Move left">◀</button>
+        <button type="button" class="touch-btn" data-btn="right" aria-label="Move right">▶</button>
+      </div>
+      <div class="touch-group-right">
+        <button type="button" class="touch-btn" data-btn="jump" aria-label="Jump">▲</button>
+      </div>
     </div>
 
     <div id="rotate-overlay" role="dialog" aria-modal="true" aria-label="Rotate your phone">

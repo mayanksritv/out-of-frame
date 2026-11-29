@@ -15,6 +15,7 @@ document.addEventListener(
 
 const canvas = document.getElementById('game-canvas');
 const rotateOverlay = document.getElementById('rotate-overlay');
+const touchControls = document.getElementById('touch-controls');
 
-const game = new Game(canvas, rotateOverlay);
+const game = new Game(canvas, rotateOverlay, touchControls);
 game.start();

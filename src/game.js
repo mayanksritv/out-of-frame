@@ -1,30 +1,69 @@
 import { ASSET_MANIFEST, drawAsset, loadAssets } from './assets.js';
+import { IlaAnimator } from './ila.js';
+import { InputController } from './input.js';
+import {
+  createPlayerState,
+  GRID_COLS,
+  GRID_ROWS,
+  PLAYER_HEIGHT,
+  PLAYER_WIDTH,
+  stepPlayer,
+  TILE_SIZE
+} from './physics.js';
 
 export const LOGICAL_WIDTH = 960;
 export const LOGICAL_HEIGHT = 540;
-export const TILE_SIZE = 30;
 export const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.1;
 
 export const GAME_STATES = {
   LOADING: 'Loading',
-  MENU: 'Menu',
+  PLAYING: 'Playing',
   PAUSED: 'Paused'
 };
 
+// Step 2 test room (32x18 tiles) to verify physics, collisions, and Ila's sprite states
+const TEST_ROOM = [
+  '################################',
+  '#..............................#',
+  '#..............................#',
+  '#..............................#',
+  '#..............................#',
+  '#..............####............#',
+  '#..............................#',
+  '#.......###...........###......#',
+  '#..............................#',
+  '#...................###........#',
+  '#..............................#',
+  '#............####..............#',
+  '#..............................#',
+  '#......###.............###.....#',
+  '#..............................#',
+  '#..............................#',
+  '#..P..............##...........#',
+  '################################'
+];
+
 /**
  * Core game controller managing the fixed-timestep loop, canvas scaling,
- * orientation/visibility pausing, and top-level state rendering.
+ * orientation/visibility pausing, input, and Step 2 test room.
  */
 export class Game {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {HTMLElement} rotateOverlay
+   * @param {HTMLElement | null} [touchControls]
    */
-  constructor(canvas, rotateOverlay) {
+  constructor(canvas, rotateOverlay, touchControls = null) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.rotateOverlay = rotateOverlay;
+
+    this.input = new InputController(touchControls);
+    this.ila = new IlaAnimator();
+    this.spawnX = 3 * TILE_SIZE + (TILE_SIZE - PLAYER_WIDTH) * 0.5;
+    this.spawnY = 16 * TILE_SIZE + (TILE_SIZE - PLAYER_HEIGHT);
+    this.player = createPlayerState(this.spawnX, this.spawnY);
 
     this.state = GAME_STATES.LOADING;
     this.pausedBySystem = false;
@@ -43,26 +82,25 @@ export class Game {
     this.fpsFrames = 0;
     this.fpsTimer = 0;
 
-    // Viewport / DPR metrics
     this.dpr = 1;
     this.scale = 1;
     this.rafId = 0;
 
+    this._isTileSolid = this._isTileSolid.bind(this);
     this._onFrame = this._onFrame.bind(this);
     this._onResize = this._onResize.bind(this);
     this._onVisibilityChange = this._onVisibilityChange.bind(this);
-    this._onKeyDown = this._onKeyDown.bind(this);
   }
 
-  /**
-   * Initialize listeners, resize canvas, preload assets, and start loop.
-   */
   start() {
+    this._findSpawn();
+    this._resetPlayer();
     this._onResize();
+
+    this.input.attach();
     window.addEventListener('resize', this._onResize);
     window.addEventListener('orientationchange', this._onResize);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
-    window.addEventListener('keydown', this._onKeyDown);
 
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this._onFrame);
@@ -73,24 +111,56 @@ export class Game {
       this.loadProgress = total > 0 ? loaded / total : 1;
     }).then(() => {
       if (this.state === GAME_STATES.LOADING) {
-        this.state = GAME_STATES.MENU;
+        this.state = GAME_STATES.PLAYING;
+        this.input.setTouchControlsVisible(true);
       }
     });
   }
 
   destroy() {
     cancelAnimationFrame(this.rafId);
+    this.input.detach();
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
-    window.removeEventListener('keydown', this._onKeyDown);
+  }
+
+  _findSpawn() {
+    for (let row = 0; row < GRID_ROWS; row++) {
+      const line = TEST_ROOM[row];
+      for (let col = 0; col < GRID_COLS; col++) {
+        if (line[col] === 'P') {
+          this.spawnX = col * TILE_SIZE + (TILE_SIZE - PLAYER_WIDTH) * 0.5;
+          this.spawnY = (row + 1) * TILE_SIZE - PLAYER_HEIGHT;
+          return;
+        }
+      }
+    }
+  }
+
+  _resetPlayer() {
+    this.player.x = this.spawnX;
+    this.player.y = this.spawnY;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.facing = 1;
+    this.player.grounded = false;
+    this.player.coyoteTimer = 0;
+    this.player.jumpBufferTimer = 0;
+    this.ila.reset();
+  }
+
+  _isTileSolid(tx, ty) {
+    if (tx < 0 || tx >= GRID_COLS || ty < 0 || ty >= GRID_ROWS) {
+      return true;
+    }
+    return TEST_ROOM[ty][tx] === '#';
   }
 
   _onResize() {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
-    // Check portrait orientation on touch/mobile devices
     const isTouchDevice =
       window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     const isPortraitMobile = isTouchDevice && vh > vw && vw < 900;
@@ -105,7 +175,6 @@ export class Game {
       }
     }
 
-    // Fit 16:9 logical canvas inside viewport with letterboxing
     this.scale = Math.min(vw / LOGICAL_WIDTH, vh / LOGICAL_HEIGHT);
     const cssW = Math.max(1, Math.floor(LOGICAL_WIDTH * this.scale));
     const cssH = Math.max(1, Math.floor(LOGICAL_HEIGHT * this.scale));
@@ -131,12 +200,6 @@ export class Game {
     }
   }
 
-  _onKeyDown(e) {
-    if (e.code === 'KeyD') {
-      this.debug = !this.debug;
-    }
-  }
-
   _onFrame(now) {
     this.rafId = requestAnimationFrame(this._onFrame);
 
@@ -145,7 +208,6 @@ export class Game {
     if (frameDt < 0) frameDt = 0;
     if (frameDt > MAX_FRAME_DT) frameDt = MAX_FRAME_DT;
 
-    // FPS counter
     this.fpsFrames += 1;
     this.fpsTimer += frameDt;
     if (this.fpsTimer >= 0.5) {
@@ -154,7 +216,18 @@ export class Game {
       this.fpsTimer = 0;
     }
 
-    if (!this.pausedBySystem && this.state !== GAME_STATES.PAUSED) {
+    if (this.input.consumeAction('debug')) {
+      this.debug = !this.debug;
+    }
+    if (this.input.consumeAction('pause') && this.state !== GAME_STATES.LOADING) {
+      this.state =
+        this.state === GAME_STATES.PAUSED ? GAME_STATES.PLAYING : GAME_STATES.PAUSED;
+    }
+    if (this.input.consumeAction('restart') && this.state === GAME_STATES.PLAYING) {
+      this._resetPlayer();
+    }
+
+    if (!this.pausedBySystem && this.state === GAME_STATES.PLAYING) {
       this.accumulator += frameDt;
       while (this.accumulator >= FIXED_DT) {
         this._fixedUpdate(FIXED_DT);
@@ -168,6 +241,10 @@ export class Game {
   _fixedUpdate(dt) {
     this.elapsed += dt;
     this.fixedTicks += 1;
+
+    const frameInput = this.input.readFrameInput();
+    stepPlayer(this.player, frameInput, dt, this._isTileSolid, 1);
+    this.ila.update(this.player, dt, 1, 'playing');
   }
 
   _render() {
@@ -178,40 +255,41 @@ export class Game {
       return;
     }
 
-    // Step 1 verification preview of loaded assets & fallbacks
     drawAsset(ctx, 'bg/far', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     drawAsset(ctx, 'bg/mid', 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     drawAsset(ctx, 'bg/near', 0, LOGICAL_HEIGHT - 180, LOGICAL_WIDTH, 180);
 
-    // Subtle dark scrim for readability
-    ctx.fillStyle = 'rgba(11, 20, 16, 0.35)';
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    // Draw test room tiles
+    for (let row = 0; row < GRID_ROWS; row++) {
+      const line = TEST_ROOM[row];
+      for (let col = 0; col < GRID_COLS; col++) {
+        if (line[col] === '#') {
+          drawAsset(ctx, 'tiles/solid', col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        }
+      }
+    }
 
-    // Title logo
-    drawAsset(ctx, 'ui/logo', LOGICAL_WIDTH * 0.5 - 190, 44, 380, 140);
+    // Draw Ila
+    this.ila.draw(ctx, this.player, 1);
 
-    // Preview strip: Ila, props, tiles, and rule icons
-    drawAsset(ctx, 'ila/idle', LOGICAL_WIDTH * 0.5 - 24, 240, 48, 60);
-    drawAsset(ctx, 'props/arch', 140, 220, 60, 90);
-    drawAsset(ctx, 'props/ring', 240, 260, 24, 24);
-    drawAsset(ctx, 'props/shard', 290, 260, 20, 24);
-    drawAsset(ctx, 'tiles/solid', 350, 270, 30, 30);
-    drawAsset(ctx, 'tiles/phase', 385, 270, 30, 30);
-    drawAsset(ctx, 'tiles/ghost', 420, 270, 30, 30);
-    drawAsset(ctx, 'ui/icon-gravity', 560, 260, 36, 36);
-    drawAsset(ctx, 'ui/icon-mirror', 606, 260, 36, 36);
-    drawAsset(ctx, 'ui/icon-slow', 652, 260, 36, 36);
-    drawAsset(ctx, 'ui/icon-ghost', 698, 260, 36, 36);
-    drawAsset(ctx, 'ui/btn-play', LOGICAL_WIDTH * 0.5 - 56, 355, 112, 56);
-
+    // Subtle test-room hint bar
+    ctx.fillStyle = 'rgba(11, 20, 16, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(14, 10, 420, 30, 10);
+    ctx.fill();
     ctx.fillStyle = '#dceee2';
-    ctx.font = '600 16px Fredoka, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      `Assets loaded: ${this.loadedCount}/${this.totalCount}  |  Press D for debug info`,
-      LOGICAL_WIDTH * 0.5,
-      465
-    );
+    ctx.font = '600 13px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Test Room  |  Move: A/D or Arrows  Jump: Space/W/Up  Reset: R', 24, 29);
+
+    if (this.state === GAME_STATES.PAUSED) {
+      ctx.fillStyle = 'rgba(11, 20, 16, 0.55)';
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      ctx.fillStyle = '#eef6ea';
+      ctx.font = '700 32px Fredoka, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Paused', LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5);
+    }
 
     if (this.debug) {
       this._renderDebug(ctx);
@@ -225,7 +303,6 @@ export class Game {
     const cx = LOGICAL_WIDTH * 0.5;
     const cy = LOGICAL_HEIGHT * 0.5;
 
-    // Lantern glow
     const pulse = 0.85 + 0.15 * Math.sin(this.elapsed * 5);
     ctx.fillStyle = `rgba(255, 217, 125, ${0.18 * pulse})`;
     ctx.beginPath();
@@ -242,7 +319,6 @@ export class Game {
     ctx.textAlign = 'center';
     ctx.fillText('Out of Frame', cx, cy - 4);
 
-    // Progress bar
     const barW = 320;
     const barH = 16;
     const barX = cx - barW * 0.5;
@@ -270,16 +346,54 @@ export class Game {
 
   _renderDebug(ctx) {
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.fillRect(12, 12, 260, 108);
+    // Tile grid
+    ctx.strokeStyle = 'rgba(142, 240, 192, 0.12)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= LOGICAL_WIDTH; x += TILE_SIZE) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, LOGICAL_HEIGHT);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= LOGICAL_HEIGHT; y += TILE_SIZE) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(LOGICAL_WIDTH, y);
+      ctx.stroke();
+    }
+
+    // Player hitbox
+    ctx.strokeStyle = '#ff6b6b';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(this.player.x, this.player.y, this.player.w, this.player.h);
+
+    // Metrics panel
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillRect(12, 48, 280, 108);
     ctx.fillStyle = '#8ef0c0';
-    ctx.font = '13px monospace';
+    ctx.font = '12px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`FPS: ${this.fps}  Ticks: ${this.fixedTicks}`, 22, 32);
-    ctx.fillText(`Logical: ${LOGICAL_WIDTH}x${LOGICAL_HEIGHT} (DPR ${this.dpr})`, 22, 52);
-    ctx.fillText(`Canvas: ${this.canvas.width}x${this.canvas.height}`, 22, 72);
-    ctx.fillText(`State: ${this.state}  Paused: ${this.pausedBySystem}`, 22, 92);
-    ctx.fillText(`Assets: ${this.loadedCount}/${this.totalCount}`, 22, 112);
+    ctx.fillText(`FPS: ${this.fps}  DPR: ${this.dpr}`, 22, 68);
+    ctx.fillText(
+      `Pos: (${this.player.x.toFixed(1)}, ${this.player.y.toFixed(1)})`,
+      22,
+      86
+    );
+    ctx.fillText(
+      `Vel: (${this.player.vx.toFixed(1)}, ${this.player.vy.toFixed(1)})`,
+      22,
+      104
+    );
+    ctx.fillText(
+      `Grounded: ${this.player.grounded}  Frame: ${this.ila.currentFrame}`,
+      22,
+      122
+    );
+    ctx.fillText(
+      `Coyote: ${this.player.coyoteTimer.toFixed(2)}  Buffer: ${this.player.jumpBufferTimer.toFixed(2)}`,
+      22,
+      140
+    );
     ctx.restore();
   }
 }
