@@ -118,6 +118,16 @@ export class AudioEngine {
     this._tone(620, 480, 0.045, 'sine', 0.08);
   }
 
+  /**
+   * Play a rising tone per chain step, one semitone higher each step.
+   * @param {number} stepIndex - 1-based step index in the chain
+   */
+  playChainStep(stepIndex) {
+    const semitones = Math.max(0, Math.min(24, (stepIndex || 1) - 1));
+    const freq = 392 * Math.pow(2, semitones / 12);
+    this._tone(freq, freq * 1.03, 0.14, 'triangle', 0.11);
+  }
+
   playRuleCrossing(ruleId) {
     if (ruleId === 'gravity') {
       this._tone(330, 660, 0.18, 'sine', 0.14);

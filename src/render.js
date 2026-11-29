@@ -1,5 +1,5 @@
 import { drawAsset } from './assets.js';
-import { ChainEngine } from './chain.js';
+import { ChainEngine, parseEventSpec } from './chain.js';
 import { GRID_COLS, GRID_ROWS, LOGICAL_HEIGHT, LOGICAL_WIDTH, TILE_SIZE } from './physics.js';
 import {
   drawRuleChips,
@@ -439,6 +439,11 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   // Open edge mist curtains
   drawEdgeCurtains(ctx, room, elapsed);
 
+  // Glowing vine link-lines & travelling chain pulses
+  if (chain && room.chains.length > 0) {
+    drawChainLinksAndPulses(ctx, room, player, activeRules, chain, reducedMotion);
+  }
+
   // Soft contact shadow under Ila
   if (player.grounded) {
     const shadowY = gravityScale < 0 ? player.y + 1 : player.y + player.h;
@@ -512,6 +517,11 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   // Modern rounded translucent HUD panel
   drawModernHud(ctx, room, crossings, activeRules);
 
+  // "Chain x N" banner (fades out after 2 s)
+  if (chain && chain.bannerCount > 0 && chain.bannerTimer > 0) {
+    drawChainBanner(ctx, chain.bannerCount, chain.bannerTimer);
+  }
+
   // Room intro title card (fades in and out over 1.2 s)
   if (introTimer > 0) {
     drawRoomIntroCard(ctx, room, theme, introTimer);
@@ -546,6 +556,133 @@ export function renderRoom(ctx, room, player, ila, options = {}) {
   if (debug) {
     renderDebugOverlay(ctx, room, player, ila, activeRules);
   }
+}
+
+function resolveEndpoint(kind, id, room, player, activeRules) {
+  if (kind === 'EDGE_CROSS') {
+    if (id === 'left') return { x: 8, y: player.y + player.h * 0.5 };
+    if (id === 'right') return { x: LOGICAL_WIDTH - 8, y: player.y + player.h * 0.5 };
+    if (id === 'top') return { x: player.x + player.w * 0.5, y: 8 };
+    if (id === 'bottom') return { x: player.x + player.w * 0.5, y: LOGICAL_HEIGHT - 8 };
+  }
+  if (kind === 'RULE_ON' || kind === 'RULE_OFF') {
+    if (id === 'gravity') return { x: 8, y: player.y + player.h * 0.5 };
+    if (id === 'mirror') return { x: LOGICAL_WIDTH - 8, y: player.y + player.h * 0.5 };
+    if (id === 'slow') return { x: player.x + player.w * 0.5, y: 8 };
+    if (id === 'moonroot') return { x: player.x + player.w * 0.5, y: LOGICAL_HEIGHT - 8 };
+  }
+  if (kind === 'SHARD_LIT' || kind === 'lightShard') {
+    const sh = room.shards.find((s) => String(s.id) === String(id));
+    if (sh) return { x: queryMapColumn(activeRules, sh.col, GRID_COLS) * TILE_SIZE + 15, y: sh.row * TILE_SIZE + 15 };
+  }
+  if (kind === 'BUTTON_PRESS') {
+    const g = room.gates.find((gt) => String(gt.id) === String(id));
+    if (g) return { x: queryMapColumn(activeRules, g.button[0], GRID_COLS) * TILE_SIZE + 15, y: g.button[1] * TILE_SIZE + 22 };
+  }
+  if (kind === 'GATE_OPEN' || kind === 'GATE_CLOSE' || kind === 'openGate' || kind === 'closeGate') {
+    const g = room.gates.find((gt) => String(gt.id) === String(id));
+    if (g && g.tiles.length > 0) {
+      const mid = g.tiles[Math.floor(g.tiles.length / 2)];
+      return { x: queryMapColumn(activeRules, mid[0], GRID_COLS) * TILE_SIZE + 15, y: mid[1] * TILE_SIZE + 15 };
+    }
+  }
+  if (kind === 'LASER_OFF' || kind === 'LASER_ON' || kind === 'laserOff' || kind === 'laserOn') {
+    const l = room.lasers.find((ls) => String(ls.id) === String(id));
+    if (l) return { x: queryMapColumn(activeRules, l.col, GRID_COLS) * TILE_SIZE + 15, y: l.row * TILE_SIZE + 15 };
+  }
+  if (kind === 'BRIDGE_GROWN' || kind === 'BRIDGE_WITHERED' || kind === 'growBridge') {
+    const b = room.bridges.find((br) => String(br.id) === String(id));
+    if (b && b.tiles.length > 0) {
+      const mid = b.tiles[Math.floor(b.tiles.length / 2)];
+      return { x: queryMapColumn(activeRules, mid[0], GRID_COLS) * TILE_SIZE + 15, y: mid[1] * TILE_SIZE + 8 };
+    }
+  }
+  if (kind === 'DRONE_ALERT' || kind === 'DRONE_SLEEP' || kind === 'droneAlert' || kind === 'droneSleep') {
+    const d = room.drones.find((dr) => String(dr.id) === String(id));
+    if (d) return { x: queryMapX(activeRules, d.x), y: d.y };
+  }
+  if (kind === 'PILLAR_LIT' || kind === 'lightPillar') {
+    const pl = room.pillars.find((p) => String(p.id) === String(id));
+    if (pl) return { x: queryMapColumn(activeRules, pl.col, GRID_COLS) * TILE_SIZE + 15, y: pl.row * TILE_SIZE + 10 };
+  }
+  if (kind === 'ARCH_UNLOCKED' || kind === 'unlockArch') {
+    return { x: queryMapColumn(activeRules, room.exit.col, GRID_COLS) * TILE_SIZE + 15, y: room.exit.row * TILE_SIZE + 15 };
+  }
+  return null;
+}
+
+function drawChainLinksAndPulses(ctx, room, player, activeRules, chain, reducedMotion) {
+  ctx.save();
+  // Vine link-lines
+  ctx.strokeStyle = 'rgba(124, 224, 181, 0.24)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 5]);
+
+  for (let i = 0; i < room.chains.length; i++) {
+    const link = room.chains[i];
+    const parsedOn = parseEventSpec(link.on);
+    const from = resolveEndpoint(parsedOn.event, parsedOn.target, room, player, activeRules);
+    const to = resolveEndpoint(link.do?.action, link.do?.target, room, player, activeRules);
+    if (!from || !to) continue;
+
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+  }
+
+  // Travelling pulses for pending links
+  if (!reducedMotion && chain.pending.length > 0) {
+    ctx.setLineDash([]);
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < chain.pending.length; i++) {
+      const item = chain.pending[i];
+      const parsedOn = parseEventSpec(item.link.on);
+      const from = resolveEndpoint(parsedOn.event, parsedOn.target, room, player, activeRules);
+      const to = resolveEndpoint(item.link.do?.action, item.link.do?.target, room, player, activeRules);
+      if (!from || !to) continue;
+
+      const t = item.totalDelay > 0 ? Math.max(0, Math.min(1, 1 - item.remaining / item.totalDelay)) : 1;
+      const px = from.x + (to.x - from.x) * t;
+      const py = from.y + (to.y - from.y) * t;
+
+      ctx.fillStyle = item.link.side ? '#ff8fab' : '#8ef0c0';
+      ctx.beginPath();
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawChainBanner(ctx, count, timer) {
+  const alpha = timer < 0.5 ? timer / 0.5 : 1;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  const bw = 148;
+  const bh = 36;
+  const bx = LOGICAL_WIDTH - bw - 124;
+  const by = 11;
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.beginPath();
+  ctx.roundRect(bx, by + 3, bw, bh, 18);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(18, 42, 30, 0.88)';
+  ctx.strokeStyle = '#ffd97d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 18);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffd97d';
+  ctx.font = '700 16px Fredoka, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`Chain × ${count}`, bx + bw * 0.5, by + bh * 0.5 + 1);
+  ctx.restore();
 }
 
 function drawPadlock(ctx, cx, cy) {

@@ -116,6 +116,9 @@ export class Game {
     this.chain = new ChainEngine({
       getState: () => this._getChainStateProxy(),
       executeAction: (link, run) => this._executeChainAction(link, run),
+      onStepFired: (_step, run) => {
+        this.audio.playChainStep(run.steps.length - 1);
+      },
       onChainComplete: (run) => {
         if (run.systems.size >= 3) {
           this.room.mainChainCompleted = true;
@@ -600,6 +603,10 @@ export class Game {
       const sh = this.room.shards.find((s) => String(s.id) === String(act.target));
       if (sh) {
         sh.lit = true;
+        this.particles.spawnExitSwirl(
+          queryMapColumn(this.activeRules, sh.col, GRID_COLS) * TILE_SIZE + 15,
+          sh.row * TILE_SIZE + 15
+        );
         this.chain.emit('SHARD_LIT', sh.id, { parentRun: run, worldTimeScale });
       }
     } else if (act.action === 'openGate') {
@@ -635,6 +642,13 @@ export class Game {
       if (b) {
         b.active = true;
         b.timer = act.duration || 0;
+        if (b.tiles.length > 0) {
+          const mid = b.tiles[Math.floor(b.tiles.length / 2)];
+          this.particles.spawnExitSwirl(
+            queryMapColumn(this.activeRules, mid[0], GRID_COLS) * TILE_SIZE + 15,
+            mid[1] * TILE_SIZE + 8
+          );
+        }
         this.chain.emit('BRIDGE_GROWN', b.id, { parentRun: run, worldTimeScale });
       }
     } else if (act.action === 'droneAlert') {
